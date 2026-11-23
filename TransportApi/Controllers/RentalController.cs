@@ -271,25 +271,49 @@ namespace TransportApi.Controllers
             return Ok(rental);
         }
 
-        // GET: api/Rental/History/{userId}
-        [HttpGet("History/{userId}")]
-        [Authorize]
-        public async Task<ActionResult<IEnumerable<Rental>>> GetRentalHistory(int userId)
+ // GET: api/Rental/History/{userId}
+[HttpGet("History/{userId}")]
+[Authorize]
+
+public async Task<IActionResult> GetRentalHistory(int userId)
+{
+    var rentals = await _context.Rentals
+        .Where(r => r.UserId == userId)
+        .OrderByDescending(r => r.StartTime)
+        .AsNoTracking()
+        .Select(r => new
         {
-            var rentals = await _context.Rentals
-                .Include(r => r.Vehicle)
-                .Where(r => r.UserId == userId)
-                .OrderByDescending(r => r.StartTime)
-                .AsNoTracking()
-                .ToListAsync();
-
-            if (rentals == null || rentals.Count == 0)
+            r.Id,
+            r.UserId,
+            r.StartTime,
+            r.EndTime,
+            r.Distance,
+            vehicle = r.Vehicle == null ? null : new
             {
-                return NotFound(new { message = "No rental history found for this user." });
-            }
+                r.Vehicle.Id,
+                r.Vehicle.VehicleTypeId
+            },
+            payments = _context.Payments
+                .Where(p => p.RentalId == r.Id)
+                .OrderBy(p => p.Id)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.Amount,
+                    p.Status,
+                    p.CreatedAt
+                })
+                .ToList()
+        })
+        .ToListAsync();
 
-            return Ok(rentals);
-        }
+    if (rentals.Count == 0)
+    {
+        return NotFound(new { message = "No rental history found for this user." });
+    }
+
+    return Ok(rentals);
+}
 
         private double CalculateDistance(double lat1, double lon1, double lat2, double lon2)
         {

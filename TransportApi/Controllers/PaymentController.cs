@@ -79,7 +79,6 @@ namespace TransportApi.Controllers
                 decimal pricePerMinute = planPrice / planTimeMinutes;
                 decimal amount = Math.Round(pricePerMinute * totalMinutes, 2);
 
-                // МІНІМАЛЬНИЙ ЛІМІТ: початковий розрахунок мінімум 2.00 zł
                 if (amount > 0)
                 {
                     amount = Math.Max(2.00m, amount);
@@ -87,7 +86,7 @@ namespace TransportApi.Controllers
 
                 decimal originalAmount = amount;
 
-                // Шукаємо тільки невикористані нагороди користувача
+                
                 var userResult = await _context.UsersResults
                     .Where(ur => ur.UserId == userId && ur.PaymentId == null && ur.RewardAmount > 0)
                     .FirstOrDefaultAsync();
@@ -155,7 +154,6 @@ namespace TransportApi.Controllers
                     }
                 }
 
-                // Застосовуємо мінімальний ліміт 2 zł ТІЛЬКИ якщо поїздка не покрита повністю купоном
                 if (amount > 0 && !isCoveredByReward)
                 {
                     amount = Math.Max(2.00m, Math.Round(amount, 2));
@@ -224,8 +222,6 @@ namespace TransportApi.Controllers
 
                 _context.Payments.Add(payment);
                 await _context.SaveChangesAsync();
-
-                // Прив’язуємо PaymentId до результату змагання ТІЛЬКИ якщо купон реально застосувався до цієї поїздки
                 if (userResult != null && isCoveredByReward)
                 {
                     userResult.PaymentId = payment.Id;
@@ -282,7 +278,7 @@ namespace TransportApi.Controllers
                     return BadRequest(new { message = "No outstanding balance to pay." });
                 }
 
-                string stripePaymentMethodId = paymentMethodId;
+                string stripePaymentMethodId = paymentMethodId!;
                 if (string.IsNullOrEmpty(stripePaymentMethodId) || !stripePaymentMethodId.StartsWith("pm_"))
                 {
                     stripePaymentMethodId = user.Card?.CvvCode?.StartsWith("pm_") == true ? user.Card.CvvCode : "pm_card_visa";

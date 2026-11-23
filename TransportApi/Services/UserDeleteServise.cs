@@ -53,6 +53,9 @@ namespace TransportApi.Services
                     context.Users.RemoveRange(usersToDelete);
                     await context.SaveChangesAsync();
                     
-                    _logger.LogInformation($"User Deletion Background Service deleted {usersToDelete.Count} users who were marked as deleted more than 30 days ago.");
+                    _logger.LogInformation($"""
+                            User Deletion Background Service deleted {usersToDelete.Count} 
+                                users who were marked as deleted more than 30 days ago.
+                            """);
                 }}}}}
 
