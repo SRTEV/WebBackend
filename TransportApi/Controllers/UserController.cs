@@ -18,6 +18,10 @@ namespace TransportApi.Controllers
         private readonly IConfiguration _configuration;
         private readonly IEmailService _emailService;
 
+        // Czas ważności linku do resetu hasła — zapisany w samym tokenie (claim exp), bez dodatkowej kolumny w bazie
+        private static readonly TimeSpan ResetLinkLifetime = TimeSpan.FromMinutes(15);
+        private const string PasswordResetPurpose = "password_reset";
+
         public UserController(AppDbContext context, IConfiguration configuration, IEmailService emailService)
         {
             _context = context;
@@ -26,7 +30,8 @@ namespace TransportApi.Controllers
         }
 
         // GET: api/User
-        [Authorize]
+        // Lista użytkowników dostępna wyłącznie dla administratora
+        [Authorize(Roles = "Admin")]
         [HttpGet]
         public async Task<ActionResult<IEnumerable<User>>> GetUsers()
         {
@@ -41,8 +46,20 @@ namespace TransportApi.Controllers
         // GET: api/User/5
         [Authorize]
         [HttpGet("{id}")]
-        public async Task<ActionResult<User>> GetUser(int id)
+        public async Task<ActionResult<UserDto>> GetUser(int id)
         {
+            // Dane konta może pobrać jego właściciel albo administrator
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(userIdClaim, out int authenticatedUserId))
+            {
+                return Unauthorized(new { message = "Invalid user identity" });
+            }
+
+            if (authenticatedUserId != id && !User.IsInRole("Admin"))
+            {
+                return Forbid();
+            }
+
             var user = await _context.Users.FindAsync(id);
 
             if (user == null || user.Deleted == true)
@@ -50,12 +67,13 @@ namespace TransportApi.Controllers
                 return NotFound();
             }
 
-            return Ok(user);
+            // DTO bez hasha hasła i tokenu resetu
+            return Ok(UserDto.FromUser(user));
         }
 
         // POST: api/User/Delete/5
         [HttpPost("Delete/{id}")]
-        [Authorize]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> DeleteUser(int id)
         {
             var user = await _context.Users.FindAsync(id);
@@ -120,7 +138,7 @@ namespace TransportApi.Controllers
 
         // POST: api/User/ChangeRole/5
         [HttpPost("ChangeRole/{id}")]
-        [Authorize]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> ChangeRole(int id, [FromBody] ChangeRoleRequest request)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.RoleName))
@@ -150,7 +168,8 @@ namespace TransportApi.Controllers
 
         // POST: api/User/Block/5
         [HttpPost("Block/{id}")]
-        [Authorize]
+        // Blokowanie konta może wykonać wyłącznie administrator
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> BlockUser(int id, [FromBody] BlockRequest request)
         {
             var user = await _context.Users.FindAsync(id);
@@ -170,7 +189,7 @@ namespace TransportApi.Controllers
 
         // POST: api/User/Unblock/5
         [HttpPost("Unblock/{id}")]
-        [Authorize]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> UnblockUser(int id)
         {
             var user = await _context.Users.FindAsync(id);
@@ -203,6 +222,12 @@ namespace TransportApi.Controllers
             if (user.Deleted == true)
             {
                 return Unauthorized(new { message = "This user account is deleted." });
+            }
+
+            // Kontrola blokady konta: zablokowany użytkownik nie otrzymuje tokenu JWT
+            if (AccountBlockGuard.IsBlocked(user))
+            {
+                return AccountBlockGuard.BlockedResult(user);
             }
 
             var secretKey = _configuration["Jwt:Key"];
@@ -326,7 +351,14 @@ namespace TransportApi.Controllers
             {
                 return defaultResponse;
             }
-            user.ResetLink = Guid.NewGuid().ToString();
+            var resetToken = CreatePasswordResetToken(user);
+            if (resetToken == null)
+            {
+                return StatusCode(500, new { message = "JWT Secret Key is not configured on the server." });
+            }
+
+            // Podpisany token z terminem ważności 15 minut; zapisany w Reset_link, żeby można go było użyć tylko raz
+            user.ResetLink = resetToken;
 
             try
             {
@@ -347,7 +379,15 @@ namespace TransportApi.Controllers
         [HttpPost("ChangePassword")]
         public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
         {
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.ResetLink == request.Token);
+            // Sprawdzamy podpis, termin ważności (15 min) i przeznaczenie tokenu
+            var resetUserId = ValidatePasswordResetToken(request?.Token);
+            if (resetUserId == null)
+            {
+                return BadRequest(new { message = "Invalid or expired token" });
+            }
+
+            // Token musi być tym ostatnio wysłanym (jednorazowy): po użyciu Reset_link jest czyszczony
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == resetUserId && u.ResetLink == request!.Token);
 
             if (user == null)
             {
@@ -393,6 +433,70 @@ namespace TransportApi.Controllers
         }
 
 
+        // Token resetu hasła: JWT podpisany kluczem Jwt:Key, z claimami sub (id użytkownika) i purpose=password_reset.
+        // Ma osobny audience, więc nie da się go użyć jako tokenu logowania (Bearer).
+        private string? CreatePasswordResetToken(User user)
+        {
+            var secretKey = _configuration["Jwt:Key"];
+            if (string.IsNullOrEmpty(secretKey)) return null;
+
+            var creds = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey)), SecurityAlgorithms.HmacSha256);
+
+            var token = new JwtSecurityToken(
+                issuer: _configuration["Jwt:Issuer"],
+                audience: PasswordResetAudience,
+                claims: new[]
+                {
+                    new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+                    new Claim("purpose", PasswordResetPurpose),
+                    new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"))
+                },
+                expires: DateTime.UtcNow.Add(ResetLinkLifetime),
+                signingCredentials: creds);
+
+            return new JwtSecurityTokenHandler().WriteToken(token);
+        }
+
+        // Zwraca id użytkownika z poprawnego, ważnego tokenu resetu albo null
+        private int? ValidatePasswordResetToken(string? token)
+        {
+            var secretKey = _configuration["Jwt:Key"];
+            if (string.IsNullOrWhiteSpace(token) || string.IsNullOrEmpty(secretKey)) return null;
+
+            var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
+            try
+            {
+                var principal = handler.ValidateToken(token, new TokenValidationParameters
+                {
+                    ValidateIssuer = true,
+                    ValidIssuer = _configuration["Jwt:Issuer"],
+                    ValidateAudience = true,
+                    ValidAudience = PasswordResetAudience,
+                    ValidateLifetime = true,
+                    ClockSkew = TimeSpan.Zero,
+                    ValidateIssuerSigningKey = true,
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey))
+                }, out _);
+
+                if (principal.FindFirst("purpose")?.Value != PasswordResetPurpose) return null;
+
+                return int.TryParse(principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out int userId)
+                    ? userId
+                    : null;
+            }
+            catch (SecurityTokenException)
+            {
+                return null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        private string PasswordResetAudience => $"{_configuration["Jwt:Audience"]}:password-reset";
+
         private async Task<IActionResult> UpdatePasswordAsync(User user, string newPassword)
         {
             user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
@@ -402,6 +506,37 @@ namespace TransportApi.Controllers
 
             return Ok(new { message = "Password changed successfully" });
         }
+        // Dane użytkownika zwracane przez API (bez PasswordHash i ResetLink)
+        public class UserDto
+        {
+            public int Id { get; set; }
+            public string Name { get; set; } = null!;
+            public string Email { get; set; } = null!;
+            public DateTime CreatedAt { get; set; }
+            public DateTime? UpdatedAt { get; set; }
+            public bool? Deleted { get; set; }
+            public decimal OustandingBalances { get; set; }
+            public bool? IsBlocked { get; set; }
+            public string? BlockedReason { get; set; }
+            public int RoleId { get; set; }
+            public int? CardId { get; set; }
+
+            public static UserDto FromUser(User user) => new UserDto
+            {
+                Id = user.Id,
+                Name = user.Name,
+                Email = user.Email,
+                CreatedAt = user.CreatedAt,
+                UpdatedAt = user.UpdatedAt,
+                Deleted = user.Deleted,
+                OustandingBalances = user.OustandingBalances,
+                IsBlocked = user.IsBlocked,
+                BlockedReason = user.BlockedReason,
+                RoleId = user.RoleId,
+                CardId = user.CardId
+            };
+        }
+
         public class DeleteUserRequest
         {
             public string Password { get; set; }

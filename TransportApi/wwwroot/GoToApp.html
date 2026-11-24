@@ -1,23 +1,33 @@
 <!DOCTYPE html>
 <html>
 <head>
+    <meta charset="utf-8">
     <title>Redirecting...</title>
 </head>
 <body>
-    <p>Redirecting to the app...</p>
+    <p id="status">Redirecting to the app...</p>
 
     <script>
+        // Token z adresu URL nigdy nie trafia do innerHTML (ochrona przed XSS):
+        // link budujemy przez DOM, a tekst ustawiamy przez textContent.
+        // Token to JWT (znaki base64url i kropki).
         const params = new URLSearchParams(window.location.search);
         const token = params.get('token');
-        
-        if (token) {
-            window.location.href = "mainapp://reset?token=" + token;
+        const status = document.getElementById('status');
+
+        if (token && /^[A-Za-z0-9._-]+$/.test(token)) {
+            const appUrl = "mainapp://reset?token=" + encodeURIComponent(token);
+            window.location.href = appUrl;
 
             setTimeout(() => {
-                document.body.innerHTML = "If the app doesn't open, click <a href='mainapp://reset?token=" + token + "'>here</a>";
+                status.textContent = "If the app doesn't open, click ";
+                const link = document.createElement('a');
+                link.href = appUrl;
+                link.textContent = "here";
+                status.appendChild(link);
             }, 1000);
         } else {
-            document.body.innerHTML = "Error: Token not found.";
+            status.textContent = "Error: Token not found.";
         }
     </script>
 </body>

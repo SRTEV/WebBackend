@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
@@ -18,6 +19,7 @@ namespace TransportApi.Controllers
 
         // GET: api/ReportResponse
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<ReportResponse>>> GetReportResponses()
         {
             return await _context.ReportResponses.ToListAsync();
@@ -25,6 +27,7 @@ namespace TransportApi.Controllers
 
         // GET: api/ReportResponse/5
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<ReportResponse>> GetReportResponse(int id)
         {
             var reportResponse = await _context.ReportResponses.FindAsync(id);
@@ -39,6 +42,7 @@ namespace TransportApi.Controllers
 
         // POST: api/ReportResponse
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<ReportResponse>> PostReportResponse(ReportResponse reportResponse)
         {
             _context.ReportResponses.Add(reportResponse);

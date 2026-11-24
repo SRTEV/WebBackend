@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Stripe;
 using TransportApi.Models;
 using Microsoft.AspNetCore.Authorization;
+using TransportApi.Services;
+using System.Security.Claims;
 
 namespace TransportApi.Controllers
 {
@@ -12,22 +14,37 @@ namespace TransportApi.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IConfiguration _configuration;
+        private readonly IWebHostEnvironment _environment;
+        private readonly ILogger<PaymentController> _logger;
+        private readonly RentalPaymentService _rentalPaymentService;
 
-        public PaymentController(AppDbContext context, IConfiguration configuration)
+        private const string NoPaymentMethodErrorCode = "payment_method_missing";
+        private const string NoPaymentMethodMessage =
+            "No valid payment method. Please add a payment card in your profile.";
+
+        public PaymentController(AppDbContext context, IConfiguration configuration,
+            IWebHostEnvironment environment, ILogger<PaymentController> logger,
+            RentalPaymentService rentalPaymentService)
         {
             _context = context;
             _configuration = configuration;
+            _environment = environment;
+            _logger = logger;
+            _rentalPaymentService = rentalPaymentService;
 
             StripeConfiguration.ApiKey = _configuration["STRIPE"];
         }
 
+        // Lista płatności — wyłącznie administrator
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetPayments()
         {
             return Ok(await _context.Payments.ToListAsync());
         }
 
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetPayment(int id)
         {
             var payment = await _context.Payments.FindAsync(id);
@@ -36,6 +53,7 @@ namespace TransportApi.Controllers
         }
 
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> PostPayment(Payment payment)
         {
             _context.Payments.Add(payment);
@@ -43,224 +61,52 @@ namespace TransportApi.Controllers
             return CreatedAtAction(nameof(GetPayment), new { id = payment.Id }, payment);
         }
 
-        [HttpPost("pay/{rentalId}/{userId}")]
-        public async Task<IActionResult> Pay(int rentalId, int userId, [FromQuery] string? paymentMethodId = null)
+        // POST: api/Payment/pay/{rentalId}/{userId}
+        // Płatność jest pobierana automatycznie w RentalController.EndRental.
+        // Ten endpoint zostaje dla zgodności: użytkownik jest brany z tokenu JWT (userId z URL jest ignorowany),
+        // wypożyczenie musi należeć do użytkownika i być zakończone, a ponowna płatność za to samo wypożyczenie jest blokowana.
+        [HttpPost("pay/{rentalId}/{userId?}")]
+        [Authorize]
+        public async Task<IActionResult> Pay(int rentalId, int? userId)
         {
-            using var transaction = await _context.Database.BeginTransactionAsync();
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(userIdClaim, out int authenticatedUserId))
+                return Unauthorized(new { message = "Invalid user identity." });
+
+            var rental = await _context.Rentals.AsNoTracking().FirstOrDefaultAsync(r => r.Id == rentalId);
+            if (rental == null) return NotFound(new { message = "Rental not found." });
+            if (rental.UserId != authenticatedUserId) return Forbid();
+
             try
             {
-                var rental = await _context.Rentals
-                    .Include(r => r.RentalPlan)
-                    .FirstOrDefaultAsync(r => r.Id == rentalId);
-
-                if (rental == null) return NotFound(new { message = "Rental not found." });
-
-                var user = await _context.Users
-                    .Include(u => u.Card)
-                    .FirstOrDefaultAsync(u => u.Id == userId);
-
-                if (user == null) return NotFound(new { message = "User not found." });
-
-                string stripePaymentMethodId = paymentMethodId;
-                if (string.IsNullOrEmpty(stripePaymentMethodId))
-                {
-                    stripePaymentMethodId = user.Card?.CvvCode ?? "pm_card_visa";
-                }
-
-                DateTime startTime = rental.StartTime;
-                DateTime endTime = DateTime.UtcNow;
-
-                decimal totalMinutes = (decimal)(endTime - startTime).TotalMinutes;
-                if (totalMinutes < 1) totalMinutes = 1;
-
-                decimal planPrice = rental.RentalPlan?.Price ?? 10.0m;
-                decimal planTimeMinutes = rental.RentalPlan?.Time ?? 30.0m;
-
-                decimal pricePerMinute = planPrice / planTimeMinutes;
-                decimal amount = Math.Round(pricePerMinute * totalMinutes, 2);
-
-                if (amount > 0)
-                {
-                    amount = Math.Max(2.00m, amount);
-                }
-
-                decimal originalAmount = amount;
-
-                
-                var userResult = await _context.UsersResults
-                    .Where(ur => ur.UserId == userId && ur.PaymentId == null && ur.RewardAmount > 0)
-                    .FirstOrDefaultAsync();
-
-                bool isCoveredByReward = false;
-
-                if (userResult != null && userResult.Rank.HasValue)
-                {
-                    var rewards = await _context.RewardTypes
-                        .Where(rt => rt.CompetitionId == userResult.CompetitionId)
-                        .OrderBy(rt => rt.Id)
-                        .ToListAsync();
-
-                    RewardType? matchedReward = null;
-                    int rank = userResult.Rank.Value;
-
-                    if (rank == 1) matchedReward = rewards.ElementAtOrDefault(0);
-                    else if (rank >= 2 && rank <= 4) matchedReward = rewards.ElementAtOrDefault(1);
-                    else if (rank >= 5) matchedReward = rewards.ElementAtOrDefault(2);
-
-                if (matchedReward != null)
-                    {
-                        string rewardName = matchedReward.Name?.ToLower().Trim() ?? string.Empty;
-
-                        if (rewardName.Contains("free km"))
-                        {  decimal freeKmAvailable = userResult.RewardAmount;
-                            decimal tripDistanceKm = rental.Distance > 0 ? (decimal)rental.Distance / 1000m : (totalMinutes / 5m);
-
-                            if (tripDistanceKm <= freeKmAvailable)
-                            {
-                                amount = 0;
-                            }
-                            else
-                            {
-                              
-                                decimal pricePerKm = tripDistanceKm > 0 ? originalAmount / tripDistanceKm : originalAmount;
-                                decimal discountAmount = freeKmAvailable * pricePerKm;
-
-                                amount = originalAmount - discountAmount;
-                            }
-
-                            userResult.RewardAmount = 0;
-                            isCoveredByReward = true;
-                            _context.UsersResults.Update(userResult);
-                        }
-                        else if (rewardName.Contains("discount"))
-                        {
-                            decimal discountPercent = userResult.RewardAmount;
-                            amount = amount - (amount * discountPercent / 100);
-                            userResult.RewardAmount = 0;
-                            isCoveredByReward = true;
-                            _context.UsersResults.Update(userResult);
-                        }
-                        else if (rewardName.Contains("free ride"))
-                        {
-                            if (int.TryParse(matchedReward.Unit, out int rewardPlanId) && rental.RentalPlanId == rewardPlanId)
-                            {
-                                decimal tariffCoveredAmount = userResult.RewardAmount;
-                                amount = amount <= tariffCoveredAmount ? 0 : amount - tariffCoveredAmount;
-                                userResult.RewardAmount = 0;
-                                isCoveredByReward = true;
-                                _context.UsersResults.Update(userResult);
-                            }
-                        }
-                    }
-                }
-
-                if (amount > 0 && !isCoveredByReward)
-                {
-                    amount = Math.Max(2.00m, Math.Round(amount, 2));
-                }
-                else if (amount < 0)
-                {
-                    amount = 0;
-                }
-
-                string paymentStatus = "Completed";
-
-                if (amount > 0)
-                {
-                    try
-                    {
-                        long amountInCents = (long)(amount * 100);
-
-                        var options = new PaymentIntentCreateOptions
-                        {
-                            Amount = amountInCents,
-                            Currency = "pln",
-                            PaymentMethod = stripePaymentMethodId,
-                            Confirm = true,
-                            AutomaticPaymentMethods = new PaymentIntentAutomaticPaymentMethodsOptions
-                            {
-                                Enabled = true,
-                                AllowRedirects = "never"
-                            }
-                        };
-
-                        var service = new PaymentIntentService();
-                        var paymentIntent = await service.CreateAsync(options);
-
-                        if (paymentIntent.Status == "succeeded")
-                        {
-                            paymentStatus = "Completed";
-                        }
-                        else if (paymentIntent.Status == "requires_action" || paymentIntent.Status == "processing")
-                        {
-                            paymentStatus = "Processing";
-                        }
-                        else
-                        {
-                            paymentStatus = "Failed";
-                        }
-                    }
-                    catch (StripeException ex)
-                    {
-                        paymentStatus = "Failed";
-                        Console.WriteLine($"=== STRIPE ERROR ===");
-                        Console.WriteLine($"Message: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    paymentStatus = "Completed via Reward";
-                }
-
-                var payment = new Payment
-                {
-                    RentalId = rentalId,
-                    Amount = amount,
-                    Status = paymentStatus,
-                    CreatedAt = DateTime.UtcNow
-                };
-
-                _context.Payments.Add(payment);
-                await _context.SaveChangesAsync();
-                if (userResult != null && isCoveredByReward)
-                {
-                    userResult.PaymentId = payment.Id;
-                    _context.UsersResults.Update(userResult);
-                }
-
-                if (paymentStatus == "Failed")
-                {
-                    user.OustandingBalances += originalAmount;
-                    _context.Users.Update(user);
-
-                    await _context.SaveChangesAsync();
-                    await transaction.CommitAsync();
-
-                    return BadRequest(new { message = "Payment failed or card declined. Added to outstanding balance.", paymentId = payment.Id, calculatedAmount = originalAmount });
-                }
-                else if (paymentStatus == "Processing")
-                {
-                    await _context.SaveChangesAsync();
-                    await transaction.CommitAsync();
-
-                    return Accepted(new { message = "Payment requires further action.", paymentId = payment.Id, calculatedAmount = amount });
-                }
-
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-
-                return Ok(new { message = $"Payment processed successfully. Final amount: {amount} PLN.", finalAmount = amount, paymentId = payment.Id });
+                var result = await _rentalPaymentService.ChargeRentalAsync(rentalId);
+                return ToActionResult(result);
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync();
-                return StatusCode(500, new { message = "Internal server error during payment.", error = ex.Message });
+                _logger.LogError(ex, "Payment for rental {RentalId} failed.", rentalId);
+                return StatusCode(500, new { message = "Internal server error during payment." });
             }
+        }
+
+        private IActionResult ToActionResult(RentalPaymentResult result)
+        {
+            if (result.AlreadyPaid)
+                return Conflict(new { message = result.Message, paymentId = result.PaymentId, status = result.Status });
+            if (result.Status == "NotFound")
+                return NotFound(new { message = result.Message });
+            if (result.Status == "NotEnded")
+                return BadRequest(new { message = result.Message });
+            if (!result.Success)
+                return BadRequest(new { message = result.Message, errorCode = result.ErrorCode, paymentId = result.PaymentId, calculatedAmount = result.CalculatedAmount });
+            if (result.Status == "Processing")
+                return Accepted(new { message = result.Message, paymentId = result.PaymentId, calculatedAmount = result.Amount });
+            return Ok(new { message = result.Message, finalAmount = result.Amount, paymentId = result.PaymentId });
         }
 
         [HttpPost("OutstandingBalance/{userId}")]
         [Authorize]
-        public async Task<IActionResult> PayOutstandingBalance(int userId, [FromQuery] string? paymentMethodId = null)
+        public async Task<IActionResult> PayOutstandingBalance(int userId)
         {
             using var transaction = await _context.Database.BeginTransactionAsync();
             try
@@ -278,10 +124,12 @@ namespace TransportApi.Controllers
                     return BadRequest(new { message = "No outstanding balance to pay." });
                 }
 
-                string stripePaymentMethodId = paymentMethodId!;
-                if (string.IsNullOrEmpty(stripePaymentMethodId) || !stripePaymentMethodId.StartsWith("pm_"))
+                // Brak prawidłowej metody płatności użytkownika => komunikat, bez zastępowania testową kartą.
+                var (stripePaymentMethodId, stripeCustomerId) = _rentalPaymentService.ResolvePaymentMethod(user);
+                if (stripePaymentMethodId == null)
                 {
-                    stripePaymentMethodId = user.Card?.CvvCode?.StartsWith("pm_") == true ? user.Card.CvvCode : "pm_card_visa";
+                    await transaction.RollbackAsync();
+                    return BadRequest(new { message = NoPaymentMethodMessage, errorCode = NoPaymentMethodErrorCode, calculatedAmount = outstandingAmount });
                 }
 
                 decimal amountToCharge = Math.Max(2.00m, Math.Round(outstandingAmount, 2));
@@ -292,6 +140,7 @@ namespace TransportApi.Controllers
                     Amount = amountInCents,
                     Currency = "pln",
                     PaymentMethod = stripePaymentMethodId,
+                    Customer = stripeCustomerId,
                     Confirm = true,
                     AutomaticPaymentMethods = new PaymentIntentAutomaticPaymentMethodsOptions
                     {
@@ -299,6 +148,8 @@ namespace TransportApi.Controllers
                         AllowRedirects = "never"
                     }
                 };
+
+                if (stripeCustomerId != null) options.OffSession = true;
 
                 var service = new PaymentIntentService();
                 var paymentIntent = await service.CreateAsync(options);
@@ -326,12 +177,14 @@ namespace TransportApi.Controllers
             catch (StripeException ex)
             {
                 await transaction.RollbackAsync();
-                return StatusCode(400, new { message = "Stripe error during payment.", error = ex.Message, stripeErrorCode = ex.StripeError?.Code });
+                _logger.LogWarning("Stripe error while paying outstanding balance: {StripeErrorCode}", ex.StripeError?.Code);
+                return StatusCode(400, new { message = "Stripe error during payment.", stripeErrorCode = ex.StripeError?.Code });
             }
             catch (Exception ex)
             {
                 await transaction.RollbackAsync();
-                return StatusCode(500, new { message = "Internal server error.", error = ex.Message });
+                _logger.LogError(ex, "Outstanding balance payment failed.");
+                return StatusCode(500, new { message = "Internal server error." });
             }
         }
     }

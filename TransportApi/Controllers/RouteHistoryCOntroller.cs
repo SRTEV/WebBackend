@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
@@ -17,6 +18,7 @@ namespace TransportApi.Controllers
 
         // GET: api/RouteHistory
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<RouteHistory>>> GetRouteHistories()
         {
             var routeHistories = await _context.RouteHistories
@@ -28,6 +30,7 @@ namespace TransportApi.Controllers
 
         // GET: api/RouteHistory/5
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<RouteHistory>> GetRouteHistory(int id)
         {
             var routeHistory = await _context.RouteHistories.FindAsync(id);
@@ -42,6 +45,7 @@ namespace TransportApi.Controllers
 
         // POST: api/RouteHistory
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<RouteHistory>> PostRouteHistory(RouteHistory routeHistory)
         {
             _context.RouteHistories.Add(routeHistory);

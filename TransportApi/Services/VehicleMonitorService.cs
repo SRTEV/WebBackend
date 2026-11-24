@@ -14,16 +14,10 @@ namespace TransportApi.Services
 {
     public class VehicleStatusMonitorService : BackgroundService
     {
-        private const int StatusRented = 2;
-        private const int StatusNeedCheck = 3;
-        private const int StatusInService = 4;
-
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<VehicleStatusMonitorService> _logger;
 
         private readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(5);
-        private readonly TimeSpan _idleTimeout = TimeSpan.FromDays(3);
-        private readonly TimeSpan _rideOfflineTimeout = TimeSpan.FromMinutes(1);
 
         public VehicleStatusMonitorService(
             IServiceProvider serviceProvider,
@@ -46,17 +40,13 @@ namespace TransportApi.Services
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "An error occurred while checking vehicle statuses.");
+                    _logger.LogError(
+                        ex,
+                        "An error occurred while checking vehicle statuses."
+                    );
                 }
 
-                try
-                {
-                    await Task.Delay(_checkInterval, stoppingToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
+                await Task.Delay(_checkInterval, stoppingToken);
             }
 
             _logger.LogInformation("Vehicle Status Monitor Service is stopping.");
@@ -66,74 +56,56 @@ namespace TransportApi.Services
         {
             using (var scope = _serviceProvider.CreateScope())
             {
-                var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var dbContext =
+                    scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-                var now = DateTime.UtcNow;
-                var idleThreshold = now - _idleTimeout;
-                var rideThreshold = now - _rideOfflineTimeout;
+                _logger.LogInformation(
+                    "Running background check for vehicle statuses..."
+                );
 
-                var idleVehicles = await dbContext.Vehicles
-                    .Where(v => (v.Deleted == null || v.Deleted == false)
-                             && v.VehicleStatusId != StatusNeedCheck
-                             && v.VehicleStatusId != StatusRented
-                             && v.VehicleStatusId != StatusInService
-                             && (v.BatteryLevel < 15 || v.LastActivity < idleThreshold))
-                    .ToListAsync();
+                var thresholdDate = DateTime.UtcNow.AddDays(-3);
 
-                var lostRideVehicles = await dbContext.Vehicles
-                    .Where(v => (v.Deleted == null || v.Deleted == false)
-                             && v.VehicleStatusId == StatusRented
-                             && v.LastActivity < rideThreshold
-                             && dbContext.Rentals.Any(r => r.VehicleId == v.Id
-                                                        && r.EndTime == null
-                                                        && r.StartTime < rideThreshold))
-                    .ToListAsync();
-
-                if (!idleVehicles.Any() && !lostRideVehicles.Any())
+                var vehiclesToUpdate = await dbContext.Vehicles
+                    .Where(v =>v.VehicleStatusId != 3 &&v.VehicleStatusId != 2 &&(v.BatteryLevel < 15 || v.LastActivity < thresholdDate)).ToListAsync();
+                if (!vehiclesToUpdate.Any())
                 {
                     return;
                 }
 
-                foreach (var vehicle in idleVehicles)
+                foreach (var vehicle in vehiclesToUpdate)
                 {
-                    _logger.LogWarning(
-                        "Vehicle ID {Id} marked as NeedCheck. Reason: {Reason}, Battery = {Battery}%, LastActivity = {Activity}",
+                    _logger.LogInformation(
+                        "Vehicle ID {Id} marked as NeedCheck. Reason: Battery = {Battery}%, LastActivity = {Activity}",
                         vehicle.Id,
-                        vehicle.BatteryLevel < 15 ? "low battery" : "idle too long",
                         vehicle.BatteryLevel,
-                        vehicle.LastActivity);
+                        vehicle.LastActivity
+                    );
 
-                    vehicle.VehicleStatusId = StatusNeedCheck;
-                }
-
-                foreach (var vehicle in lostRideVehicles)
-                {
-                    _logger.LogWarning(
-                        "Vehicle ID {Id} marked as NeedCheck. Reason: connection lost during ride, LastActivity = {Activity}",
-                        vehicle.Id,
-                        vehicle.LastActivity);
-
-                    vehicle.VehicleStatusId = StatusNeedCheck;
+                    vehicle.VehicleStatusId = 3;
                 }
 
                 await dbContext.SaveChangesAsync();
 
                 _logger.LogInformation(
-                    "Updated {Count} vehicles to 'NeedCheck' ({Idle} idle/low battery, {Lost} lost during ride).",
-                    idleVehicles.Count + lostRideVehicles.Count,
-                    idleVehicles.Count,
-                    lostRideVehicles.Count);
-            }
-        }
+                    "Successfully updated {Count} vehicles to 'NeedCheck' status.",
+                    vehiclesToUpdate.Count  );}}
 
         private async Task UpdateVehiclesZoneStatusAsync()
         {
             using (var scope = _serviceProvider.CreateScope())
             {
-                var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var dbContext =
+                    scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-                var vehicles = await dbContext.Vehicles.ToListAsync();
-                var zones = await dbContext.Zones.ToListAsync();
+                _logger.LogInformation(
+                    "Checking vehicles against their type's assigned zones..."
+                );
+
+                var vehicles = await dbContext.Vehicles
+                    .ToListAsync();
+
+                var zones = await dbContext.Zones
+                    .ToListAsync();
 
                 if (!vehicles.Any() || !zones.Any())
                 {
@@ -142,6 +114,7 @@ namespace TransportApi.Services
 
                 foreach (var vehicle in vehicles)
                 {
+                    // Беремо останню точку Route_History
                     var lastRoutePoint = await dbContext.RouteHistories
                         .Where(rh => rh.VehicleId == vehicle.Id)
                         .OrderByDescending(rh => rh.RecordedAt)
@@ -149,6 +122,11 @@ namespace TransportApi.Services
 
                     if (lastRoutePoint == null)
                     {
+                        _logger.LogInformation(
+                            "Vehicle {VehicleId}: no Route_History points found.",
+                            vehicle.Id
+                        );
+
                         continue;
                     }
 
@@ -157,6 +135,8 @@ namespace TransportApi.Services
 
                     bool isInZone = false;
 
+                    // Отримуємо всі зони, які відповідають типу даного транспортного засобу
+                    // (Якщо назва властивості у вашій C# моделі відрізняється, наприклад Vehicle_TypeId, уточніть її)
                     var matchingZones = zones
                         .Where(z => z.VehicleTypeId == vehicle.VehicleTypeId)
                         .ToList();
@@ -174,7 +154,7 @@ namespace TransportApi.Services
                             if (polygon.Contains(point) || polygon.Touches(point))
                             {
                                 isInZone = true;
-                                break;
+                                break; // Знайшли відповідну зону — далі можна не перевіряти
                             }
                         }
                         catch (Exception ex)
@@ -183,7 +163,8 @@ namespace TransportApi.Services
                                 ex,
                                 "Error processing zone {ZoneId} coordinates for vehicle {VehicleId}.",
                                 zone.Id,
-                                vehicle.Id);
+                                vehicle.Id
+                            );
                         }
                     }
 
@@ -195,13 +176,18 @@ namespace TransportApi.Services
                             vehicle.In_Zone,
                             isInZone,
                             latitude,
-                            longitude);
+                            longitude
+                        );
 
                         vehicle.In_Zone = isInZone;
                     }
                 }
 
                 await dbContext.SaveChangesAsync();
+
+                _logger.LogInformation(
+                    "Vehicle zone status check completed."
+                );
             }
         }
 
@@ -211,29 +197,50 @@ namespace TransportApi.Services
                 .Split(';', StringSplitOptions.RemoveEmptyEntries)
                 .Select(pair =>
                 {
-                    var parts = pair.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                    var parts = pair
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries);
 
                     if (parts.Length != 2)
-                        throw new FormatException($"Invalid coordinate: {pair}");
+                        throw new FormatException(
+                            $"Invalid coordinate: {pair}"
+                        );
 
-                    double latitude = double.Parse(parts[0].Trim(), CultureInfo.InvariantCulture);
-                    double longitude = double.Parse(parts[1].Trim(), CultureInfo.InvariantCulture);
+                    double latitude = double.Parse(
+                        parts[0].Trim(),
+                        CultureInfo.InvariantCulture
+                    );
 
-                    return new Coordinate(longitude, latitude);
+                    double longitude = double.Parse(
+                        parts[1].Trim(),
+                        CultureInfo.InvariantCulture
+                    );
+
+                    // NetTopologySuite використовує X = longitude та Y = latitude
+                    return new Coordinate(
+                        longitude,
+                        latitude
+                    );
                 })
                 .ToList();
 
             if (points.Count < 3)
             {
-                throw new FormatException("A zone must contain at least 3 coordinates.");
+                throw new FormatException(
+                    "A zone must contain at least 3 coordinates."
+                );
             }
 
+            // Закриваємо полігон
             if (!points.First().Equals2D(points.Last()))
             {
                 points.Add(points.First());
             }
 
-            return GeometryFactory.Default.CreatePolygon(points.ToArray());
+            var geometryFactory = GeometryFactory.Default;
+
+            return geometryFactory.CreatePolygon(
+                points.ToArray()
+            );
         }
     }
 }

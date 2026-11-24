@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
@@ -17,6 +18,7 @@ namespace TransportApi.Controllers
 
         // GET: api/Notification
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<Notification>>> GetNotifications()
         {
             var notifications = await _context.Notifications.ToListAsync();
@@ -25,6 +27,7 @@ namespace TransportApi.Controllers
 
         // GET: api/Notification/5
         [HttpGet("{id}")]
+        [Authorize]
         public async Task<ActionResult<Notification>> GetNotification(int id)
         {
             var notification = await _context.Notifications.FindAsync(id);
@@ -34,11 +37,19 @@ namespace TransportApi.Controllers
                 return NotFound();
             }
 
+            // Powiadomienie może odczytać jego adresat albo administrator
+            var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (!User.IsInRole("Admin") && (!int.TryParse(userIdClaim, out int currentUserId) || notification.UserId != currentUserId))
+            {
+                return Forbid();
+            }
+
             return Ok(notification);
         }
 
         // POST: api/Notification
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<Notification>> PostNotification(Notification notification)
         {
             _context.Notifications.Add(notification);

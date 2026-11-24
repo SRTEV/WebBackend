@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 
@@ -63,13 +63,21 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Card");
 
-            entity.HasIndex(e => e.CardNumber, "card_number").IsUnique();
+            entity.HasIndex(e => e.CardFingerprint, "Stripe_card_fingerprint").IsUnique();
 
             entity.Property(e => e.Id).HasColumnName("ID");
-            entity.Property(e => e.CardNumber).HasColumnName("card_number");
-            entity.Property(e => e.CvvCode)
+            entity.Property(e => e.CardLast4)
                 .HasMaxLength(4)
-                .HasColumnName("CVV_code");
+                .HasColumnName("card_last4");
+            entity.Property(e => e.CardFingerprint)
+                .HasMaxLength(255)
+                .HasColumnName("Stripe_card_fingerprint");
+            entity.Property(e => e.StripeCustomerId)
+                .HasMaxLength(255)
+                .HasColumnName("Stripe_customer_id");
+            entity.Property(e => e.StripePaymentMethodId)
+                .HasMaxLength(255)
+                .HasColumnName("Stripe_payment_method_id");
             entity.Property(e => e.ExpiryDate).HasColumnName("expiry_date");
         });
 

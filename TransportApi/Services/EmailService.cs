@@ -19,6 +19,11 @@ namespace TransportApi.Services
             var userName = _config["EMAIL_USERNAME"] ?? throw new InvalidOperationException("Missing EMAIL_USERNAME configuration.");
             var password = _config["EMAIL_PASSWORD"] ?? throw new InvalidOperationException("Missing EMAIL_PASSWORD configuration.");
 
+            // Adres serwera z konfiguracji (.env: APP_BASE_URL), zamiast adresu emulatora na sztywno.
+            // 10.0.2.2 zostaje tylko jako wartość domyślna dla emulatora Androida.
+            var baseUrl = (_config["APP_BASE_URL"] ?? "http://10.0.2.2:5194").TrimEnd('/');
+            var resetUrl = $"{baseUrl}/GoToApp.html?token={Uri.EscapeDataString(resetLink)}";
+
             var message = new MimeMessage();
             message.From.Add(new MailboxAddress("SRTEV", fromAddress));
             message.To.Add(new MailboxAddress("", email));
@@ -28,7 +33,8 @@ namespace TransportApi.Services
             {
                 HtmlBody = $"<h1>Password Reset Request</h1>" +
                            $"<p>Click the link below to change your password:</p>" +
-                          $"<a href='http://10.0.2.2:5194/GoToApp.html?token={resetLink}' style='padding: 10px 20px; background-color: #007bff; color: white; text-decoration: none; border-radius: 5px;'>Reset Password</a>"+
+                          $"<a href='{resetUrl}' style='padding: 10px 20px; background-color: #007bff; color: white; text-decoration: none; border-radius: 5px;'>Reset Password</a>"+
+                          $"<p>The link is valid for 15 minutes.</p>" +
                           $"<p>If you did not request a password reset, please ignore this email.</p>"
             };
             message.Body = builder.ToMessageBody();

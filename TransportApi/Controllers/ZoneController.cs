@@ -48,7 +48,7 @@ namespace TransportApi.Controllers
 
         // POST: api/Zone
         [HttpPost]
-        [Authorize]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<Zone>> PostZone(Zone zone)
         {
             _context.Zones.Add(zone);

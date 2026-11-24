@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
@@ -39,6 +40,7 @@ namespace TransportApi.Controllers
 
         // POST: api/Role
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<Role>> PostRole(Role role)
         {
             _context.Roles.Add(role);

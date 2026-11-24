@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
         using Microsoft.AspNetCore.Mvc;
         using Microsoft.EntityFrameworkCore;
         using TransportApi.Models;
@@ -53,6 +54,7 @@ public async Task<ActionResult<IEnumerable<RentalPlan>>> GetRentalPlanByVehicleT
 
                 // POST: api/RentalPlan
                 [HttpPost]
+                [Authorize(Roles = "Admin")]
                 public async Task<ActionResult<RentalPlan>> PostRentalPlan(RentalPlan rentalPlan)
                 {
                     _context.RentalPlans.Add(rentalPlan);

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
 using Microsoft.AspNetCore.Authorization;
+using TransportApi.Services;
 
 namespace TransportApi.Controllers
 {
@@ -10,13 +11,24 @@ namespace TransportApi.Controllers
     public class RentalController : ControllerBase
     {
         private readonly AppDbContext _context;
-        public RentalController(AppDbContext context)
+        private readonly IWebHostEnvironment _environment;
+        private readonly IConfiguration _configuration;
+        private readonly RentalPaymentService _rentalPaymentService;
+        private readonly ILogger<RentalController> _logger;
+
+        public RentalController(AppDbContext context, IWebHostEnvironment environment, IConfiguration configuration,
+            RentalPaymentService rentalPaymentService, ILogger<RentalController> logger)
         {
             _context = context;
+            _environment = environment;
+            _configuration = configuration;
+            _rentalPaymentService = rentalPaymentService;
+            _logger = logger;
         }
 
-        // GET: api/Rental
+        // GET: api/Rental — lista wszystkich wypożyczeń tylko dla administratora
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<Rental>>> GetRentals()
         {
             var rentals = await _context.Rentals
@@ -27,8 +39,9 @@ namespace TransportApi.Controllers
             return Ok(rentals);
         }
 
-        // GET: api/Rental/5
+        // GET: api/Rental/5 — właściciel wypożyczenia albo administrator
         [HttpGet("{id}")]
+        [Authorize]
         public async Task<ActionResult<Rental>> GetRental(int id)
         {
             var rental = await _context.Rentals.FindAsync(id);
@@ -38,11 +51,17 @@ namespace TransportApi.Controllers
                 return NotFound();
             }
 
+            if (!User.IsInRole("Admin") && rental.UserId != GetUserIdFromToken())
+            {
+                return Forbid();
+            }
+
             return Ok(rental);
         }
 
-        // POST: api/Rental
+        // POST: api/Rental — ręczne tworzenie rekordu tylko dla administratora (aplikacja używa /start)
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<Rental>> PostRental(Rental rental)
         {
             _context.Rentals.Add(rental);
@@ -61,10 +80,18 @@ namespace TransportApi.Controllers
                 return Unauthorized(new { message = "Invalid token user ID." });
             }
 
-            var user = await _context.Users.FindAsync(userId);
+            var user = await _context.Users
+                .Include(u => u.Card)
+                .FirstOrDefaultAsync(u => u.Id == userId);
             if (user == null)
             {
                 return NotFound(new { message = "User not found." });
+            }
+
+            // Token JWT może być nadal ważny po zablokowaniu konta, dlatego blokada jest sprawdzana także tutaj
+            if (AccountBlockGuard.IsBlocked(user))
+            {
+                return AccountBlockGuard.BlockedResult(user);
             }
 
             if (user.OustandingBalances != 0)
@@ -74,6 +101,12 @@ namespace TransportApi.Controllers
             if(user.CardId == null)
             {
                 return BadRequest(new { message = "Rental denied. You need to add a payment card before starting a rental." });
+            }
+            // Karta bez tokenu Stripe (np. zapisana przed usunięciem CVV z bazy) nie jest prawidłową metodą płatności
+            if (string.IsNullOrEmpty(user.Card?.StripePaymentMethodId)
+                && !StripeTestScenario.IsEnabled(_environment, _configuration))
+            {
+                return BadRequest(new { message = "Rental denied. Your payment card is not verified. Please add your card again in your profile.", errorCode = "payment_method_missing" });
             }
 
             var vehicle = await _context.Vehicles
@@ -128,6 +161,12 @@ namespace TransportApi.Controllers
         [Authorize]
         public async Task<ActionResult<Rental>> EndRental([FromBody] EndRentalDto dto)
         {
+            var currentUserIdFromToken = GetUserIdFromToken();
+            if (currentUserIdFromToken == null)
+            {
+                return Unauthorized(new { message = "Invalid token user ID." });
+            }
+
             var rental = await _context.Rentals
                 .Include(r => r.Vehicle)
                 .FirstOrDefaultAsync(r => r.Id == dto.RentalId);
@@ -135,6 +174,12 @@ namespace TransportApi.Controllers
             if (rental == null)
             {
                 return NotFound(new { message = "Rental not found." });
+            }
+
+            // Zakończyć wypożyczenie może wyłącznie jego właściciel
+            if (rental.UserId != currentUserIdFromToken)
+            {
+                return Forbid();
             }
 
             if (rental.EndTime != null)
@@ -177,7 +222,18 @@ namespace TransportApi.Controllers
             int distanceStart = rental.DistanceStart; 
             int distanceEnd = distanceStart + distanceMeters;
 
-            rental.EndTime = DateTime.UtcNow;
+            // Atomowe „zajęcie” zakończenia: przy dwóch równoczesnych żądaniach tylko jedno ustawi EndTime,
+            // więc wypożyczenie nie zostanie rozliczone dwa razy.
+            var endTime = DateTime.UtcNow;
+            var claimed = await _context.Rentals
+                .Where(r => r.Id == rental.Id && r.EndTime == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(r => r.EndTime, (DateTime?)endTime));
+            if (claimed == 0)
+            {
+                return BadRequest(new { message = "This rental has already been ended." });
+            }
+
+            rental.EndTime = endTime;
             rental.Distance = distanceMeters;
             rental.DistanceStart = distanceStart;
             rental.DistanceEnd = distanceEnd; 
@@ -268,7 +324,59 @@ namespace TransportApi.Controllers
 
             await _context.SaveChangesAsync();
 
-            return Ok(rental);
+            // Płatność pobierana na serwerze PO zakończeniu jazdy (znane EndTime i Distance).
+            // Jeśli płatność się nie uda, wypożyczenie i tak jest zakończone, a kwota trafia do zadłużenia.
+            RentalPaymentResult? paymentResult = null;
+            try
+            {
+                paymentResult = await _rentalPaymentService.ChargeRentalAsync(rental.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Payment for rental {RentalId} failed after the rental was ended.", rental.Id);
+            }
+
+            return Ok(new
+            {
+                message = "Rental ended.",
+                rental = new
+                {
+                    rental.Id,
+                    rental.UserId,
+                    rental.VehicleId,
+                    rental.RentalPlanId,
+                    rental.StartTime,
+                    rental.EndTime,
+                    rental.Distance,
+                    rental.DistanceStart,
+                    rental.DistanceEnd
+                },
+                payment = paymentResult == null
+                    ? new
+                    {
+                        success = false,
+                        status = "Error",
+                        amount = 0m,
+                        paymentId = (int?)null,
+                        message = "The rental has been ended, but the payment could not be processed. Please try again later.",
+                        errorCode = (string?)null
+                    }
+                    : new
+                    {
+                        success = paymentResult.Success,
+                        status = paymentResult.Status,
+                        amount = paymentResult.Success ? paymentResult.Amount : paymentResult.CalculatedAmount,
+                        paymentId = paymentResult.PaymentId,
+                        message = paymentResult.Message,
+                        errorCode = paymentResult.ErrorCode
+                    }
+            });
+        }
+
+        private int? GetUserIdFromToken()
+        {
+            var claim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            return int.TryParse(claim, out int id) ? id : null;
         }
 
  // GET: api/Rental/History/{userId}

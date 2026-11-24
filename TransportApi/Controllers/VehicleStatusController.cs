@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
@@ -38,6 +39,7 @@ namespace TransportApi.Controllers
 
         // POST: api/VehicleStatus
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<VehicleStatus>> PostVehicleStatus(VehicleStatus vehicleStatus)
         {
             _context.VehicleStatuses.Add(vehicleStatus);

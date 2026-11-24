@@ -12,11 +12,13 @@ namespace TransportApi.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IEmailService _emailService;
+        private readonly ILogger<ReportController> _logger;
 
-        public ReportController(AppDbContext context, IEmailService emailService)
+        public ReportController(AppDbContext context, IEmailService emailService, ILogger<ReportController> logger)
         {
             _context = context;
             _emailService = emailService;
+            _logger = logger;
         }
         public class ReplyRequest
         {
@@ -26,6 +28,7 @@ namespace TransportApi.Controllers
 
         // POST: api/Report/{id}/reply
         [HttpPost("{id}/reply")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> ReplyToReport(int id, [FromBody] ReplyRequest request)
         {
             if (string.IsNullOrEmpty(request.Email) || string.IsNullOrEmpty(request.Message))
@@ -52,12 +55,15 @@ namespace TransportApi.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Internal server error: {ex.Message}");
+                // Szczegóły błędu tylko w logu serwera, klient dostaje ogólny komunikat
+                _logger.LogError(ex, "Failed to send reply to report {ReportId}.", id);
+                return StatusCode(500, new { message = "Internal server error. The reply could not be sent." });
             }
         }
 
         // GET: api/Report
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<Report>>> GetReports()
         {
             var reports = await _context.Reports.ToListAsync();
@@ -66,6 +72,7 @@ namespace TransportApi.Controllers
 
         // GET: api/Report/5
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<Report>> GetReport(int id)
         {
             var report = await _context.Reports.FindAsync(id);
@@ -74,9 +81,29 @@ namespace TransportApi.Controllers
         }
 
         // POST: api/Report
+        // Zgłoszenie do supportu może wysłać także niezalogowany użytkownik (formularz na ekranie logowania).
+        // Zalogowany użytkownik może utworzyć zgłoszenie tylko we własnym imieniu (UserId z tokenu JWT);
+        // administrator może przypisać zgłoszenie np. serwisantowi („Admin Calls”).
         [HttpPost]
+        [AllowAnonymous]
         public async Task<ActionResult<Report>> PostReport(Report report)
         {
+            if (!User.IsInRole("Admin"))
+            {
+                if (report.Type == "Admin Calls")
+                {
+                    return Forbid();
+                }
+
+                var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                report.UserId = int.TryParse(userIdClaim, out int currentUserId) ? currentUserId : null;
+            }
+
+            // Ignorujemy obiekty zagnieżdżone z żądania (ochrona przed tworzeniem/zmianą innych encji)
+            report.Id = 0;
+            report.User = null;
+            report.Vehicle = null;
+            report.ReportResponses = new List<ReportResponse>();
             _context.Reports.Add(report);
             report.CreatedAt = DateTime.Now;
             report.Status = "NotReviewed";
