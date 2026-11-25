@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
 using Microsoft.AspNetCore.Authorization;
+using System.Text.Json;
+using TransportApi.Services;
 namespace TransportApi.Controllers
 {
     [Route("api/[controller]")]
@@ -9,10 +11,16 @@ namespace TransportApi.Controllers
     public class VehicleController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly DeviceKeyService _deviceKeys;
+        private readonly ILogger<VehicleController> _logger;
 
-        public VehicleController(AppDbContext context)
+        private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
+        public VehicleController(AppDbContext context, DeviceKeyService deviceKeys, ILogger<VehicleController> logger)
         {
             _context = context;
+            _deviceKeys = deviceKeys;
+            _logger = logger;
         }
 
 
@@ -46,20 +54,35 @@ namespace TransportApi.Controllers
         }
 
         // POST: api/Vehicle
+        // Po utworzeniu pojazdu generowany jest klucz urządzenia. Klucz zwracany jest JEDNORAZOWO w tej odpowiedzi
+        // (w bazie zostaje tylko jego skrót), administrator wgrywa go do urządzenia.
         [HttpPost]
         [Authorize(Roles = "Admin")]
-        public async Task<ActionResult<Vehicle>> PostVehicle(Vehicle vehicle)
+        public async Task<ActionResult> PostVehicle(Vehicle vehicle)
         {
             vehicle.VehicleType = null;
             vehicle.VehicleStatus = null;
+            vehicle.DeviceKeyHash = null;
+            vehicle.KeyVersion = 0;
 
             _context.Vehicles.Add(vehicle);
             await _context.SaveChangesAsync();
 
-            return CreatedAtAction(nameof(GetVehicle), new { id = vehicle.Id }, vehicle);
+            // Klucz wyprowadzany jest z ID, więc można go wygenerować dopiero po zapisaniu pojazdu
+            var key = _deviceKeys.IssueKey(vehicle);
+            await _context.SaveChangesAsync();
+
+            return CreatedAtAction(nameof(GetVehicle), new { id = vehicle.Id }, new
+            {
+                vehicle,
+                keyVersion = vehicle.KeyVersion,
+                deviceKey = Convert.ToBase64String(key)
+            });
         }
 
         // PUT: api/Vehicle/5
+        // Aktualizowane są tylko pola edytowane w panelu administratora. Pozostałe pola (m.in. Last_activity, In_Zone,
+        // skrót i wersja klucza urządzenia) nie są nadpisywane wartościami domyślnymi z formularza.
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> PutVehicle(int id, Vehicle vehicle)
@@ -69,26 +92,22 @@ namespace TransportApi.Controllers
                 return BadRequest("ID mismatch");
             }
 
-            vehicle.VehicleType = null;
-            vehicle.VehicleStatus = null;
-
-            _context.Entry(vehicle).State = EntityState.Modified;
-
-            try
+            var existing = await _context.Vehicles
+                .FirstOrDefaultAsync(v => v.Id == id && (v.Deleted == null || v.Deleted == false));
+            if (existing == null)
             {
-                await _context.SaveChangesAsync();
+                return NotFound();
             }
-            catch (DbUpdateConcurrencyException)
-            {
-                if (!VehicleExists(id))
-                {
-                    return NotFound();
-                }
-                else
-                {
-                    throw;
-                }
-            }
+
+            existing.Model = vehicle.Model;
+            existing.QrCode = vehicle.QrCode;
+            existing.VehicleTypeId = vehicle.VehicleTypeId;
+            existing.VehicleStatusId = vehicle.VehicleStatusId;
+            existing.BatteryLevel = vehicle.BatteryLevel;
+            existing.PositionX = vehicle.PositionX;
+            existing.PositionY = vehicle.PositionY;
+
+            await _context.SaveChangesAsync();
 
             return NoContent();
         }
@@ -183,40 +202,136 @@ public async Task<ActionResult<Vehicle>> EndRemont(int vehicleId)
 
 
 
-     [HttpPost("telemetry")]
-public async Task<IActionResult> UpdateTelemetry([FromBody] TelemetryDto dto)
-{
-    var vehicle = await _context.Vehicles
-        .FirstOrDefaultAsync(v => v.QrCode == dto.QrCode && (v.Deleted == null || v.Deleted == false));
-    
-    if (vehicle == null) return NotFound("Vehicle not found");
+        // POST: api/Vehicle/device-key/5
+        // Wygenerowanie nowego klucza urządzenia (np. utracony lub skompromitowany klucz).
+        // Nowa wersja klucza natychmiast unieważnia poprzedni. Klucz zwracany jest jednorazowo.
+        [HttpPost("device-key/{id}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> IssueDeviceKey(int id)
+        {
+            var vehicle = await _context.Vehicles
+                .FirstOrDefaultAsync(v => v.Id == id && (v.Deleted == null || v.Deleted == false));
+            if (vehicle == null)
+            {
+                return NotFound("Vehicle not found.");
+            }
 
-    vehicle.BatteryLevel = (sbyte)dto.Battery;
-    vehicle.PositionX = (decimal)dto.X;
-    vehicle.PositionY = (decimal)dto.Y;
-    vehicle.LastActivity = DateTime.UtcNow;
+            var key = _deviceKeys.IssueKey(vehicle);
+            await _context.SaveChangesAsync();
 
-    var activeRental = await _context.Rentals
-        .Where(r => r.VehicleId == vehicle.Id && r.EndTime == null)
-        .OrderByDescending(r => r.StartTime)
-        .FirstOrDefaultAsync();
+            _logger.LogInformation("Device key version {Version} issued for vehicle {VehicleId}.", vehicle.KeyVersion, vehicle.Id);
 
-    _context.RouteHistories.Add(new RouteHistory
-    {
-        VehicleId = vehicle.Id,
-        PositionX = (decimal)dto.X,
-        PositionY = (decimal)dto.Y,
-        BatteryLevel = (sbyte)dto.Battery,
-        Speed = (decimal)dto.Speed,
-        RentalId = activeRental?.Id, 
-        RecordedAt = DateTime.UtcNow
-    });
+            return Ok(new
+            {
+                vehicleId = vehicle.Id,
+                qrCode = vehicle.QrCode,
+                keyVersion = vehicle.KeyVersion,
+                deviceKey = Convert.ToBase64String(key)
+            });
+        }
 
-    await _context.SaveChangesAsync();
-    return Ok(new { message = "Telemetry updated successfully" });
-}
+        // DELETE: api/Vehicle/device-key/5
+        // Odłączenie urządzenia: po usunięciu skrótu klucza telemetria pojazdu jest odrzucana (401).
+        [HttpDelete("device-key/{id}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> RevokeDeviceKey(int id)
+        {
+            var vehicle = await _context.Vehicles
+                .FirstOrDefaultAsync(v => v.Id == id && (v.Deleted == null || v.Deleted == false));
+            if (vehicle == null)
+            {
+                return NotFound("Vehicle not found.");
+            }
 
+            vehicle.DeviceKeyHash = null;
+            await _context.SaveChangesAsync();
 
+            _logger.LogInformation("Device key revoked for vehicle {VehicleId}.", vehicle.Id);
+
+            return NoContent();
+        }
+
+        // POST: api/Vehicle/telemetry
+        // Telemetria przyjmowana jest tylko od zarejestrowanego urządzenia: nagłówek X-Signature musi zawierać
+        // HMAC-SHA256 treści żądania obliczony kluczem tego pojazdu. Odpowiedź jest podpisana tym samym kluczem
+        // (X-Server-Signature), dzięki czemu urządzenie weryfikuje, że odpowiada prawdziwy serwer.
+        [HttpPost("telemetry")]
+        public async Task<IActionResult> UpdateTelemetry()
+        {
+            // Podpis liczony jest z dokładnych bajtów treści, dlatego treść jest odczytywana ręcznie (bez [FromBody])
+            byte[] body;
+            using (var buffer = new MemoryStream())
+            {
+                await Request.Body.CopyToAsync(buffer);
+                body = buffer.ToArray();
+            }
+
+            TelemetryDto? dto;
+            try
+            {
+                dto = JsonSerializer.Deserialize<TelemetryDto>(body, WebJson);
+            }
+            catch (JsonException)
+            {
+                return BadRequest("Invalid telemetry payload.");
+            }
+
+            if (dto == null || string.IsNullOrWhiteSpace(dto.QrCode))
+            {
+                return BadRequest("Invalid telemetry payload.");
+            }
+
+            var vehicle = await _context.Vehicles
+                .FirstOrDefaultAsync(v => v.QrCode == dto.QrCode && (v.Deleted == null || v.Deleted == false));
+
+            if (vehicle == null) return NotFound("Vehicle not found");
+
+            var key = _deviceKeys.GetActiveKey(vehicle);
+            if (key == null)
+            {
+                _logger.LogWarning("Telemetry rejected for vehicle {VehicleId}: device is not registered.", vehicle.Id);
+                return Unauthorized(new { message = "Device is not registered." });
+            }
+
+            if (!DeviceKeyService.Verify(key, body, Request.Headers[DeviceKeyService.SignatureHeader]))
+            {
+                _logger.LogWarning("Telemetry rejected for vehicle {VehicleId}: invalid device signature.", vehicle.Id);
+                return Unauthorized(new { message = "Invalid device signature." });
+            }
+
+            vehicle.BatteryLevel = (sbyte)dto.Battery;
+            vehicle.PositionX = (decimal)dto.X;
+            vehicle.PositionY = (decimal)dto.Y;
+            vehicle.LastActivity = DateTime.UtcNow;
+
+            var activeRental = await _context.Rentals
+                .Where(r => r.VehicleId == vehicle.Id && r.EndTime == null)
+                .OrderByDescending(r => r.StartTime)
+                .FirstOrDefaultAsync();
+
+            _context.RouteHistories.Add(new RouteHistory
+            {
+                VehicleId = vehicle.Id,
+                PositionX = (decimal)dto.X,
+                PositionY = (decimal)dto.Y,
+                BatteryLevel = (sbyte)dto.Battery,
+                Speed = (decimal)dto.Speed,
+                RentalId = activeRental?.Id,
+                RecordedAt = DateTime.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+
+            return SignedJson(key, new { message = "Telemetry updated successfully" });
+        }
+
+        // Odpowiedź JSON podpisana kluczem urządzenia (podpis z dokładnych bajtów wysyłanej treści)
+        private IActionResult SignedJson(byte[] key, object payload)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, WebJson);
+            Response.Headers[DeviceKeyService.ServerSignatureHeader] = DeviceKeyService.Sign(key, bytes);
+            return new FileContentResult(bytes, "application/json");
+        }
 
         private bool VehicleExists(int id)
         {

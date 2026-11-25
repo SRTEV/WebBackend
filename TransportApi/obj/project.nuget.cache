@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "M/vlUFT8j/I=",
+  "dgSpecHash": "ejBb79yGnoA=",
   "success": true,
-  "projectFilePath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+  "projectFilePath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\vozdi\\.nuget\\packages\\bcrypt.net-next\\4.2.0\\bcrypt.net-next.4.2.0.nupkg.sha512",
     "C:\\Users\\vozdi\\.nuget\\packages\\bouncycastle.cryptography\\2.6.2\\bouncycastle.cryptography.2.6.2.nupkg.sha512",
@@ -59,9 +59,9 @@
       "code": "NU1903",
       "level": "Warning",
       "message": "Pakiet „Microsoft.OpenApi” 2.3.12 ma znane wysoka luki w zabezpieczeniach o ważności, https://github.com/advisories/GHSA-v5pm-xwqc-g5wc",
-      "projectPath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "projectPath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "warningLevel": 1,
-      "filePath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "filePath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "libraryId": "Microsoft.OpenApi",
       "targetGraphs": [
         "net10.0"
@@ -71,9 +71,9 @@
       "code": "NU1902",
       "level": "Warning",
       "message": "Pakiet „MySqlConnector” 2.4.0 ma znane umiarkowana luki w zabezpieczeniach o ważności, https://github.com/advisories/GHSA-473q-m89c-ghf8",
-      "projectPath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "projectPath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "warningLevel": 1,
-      "filePath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "filePath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "libraryId": "MySqlConnector",
       "targetGraphs": [
         "net10.0"
@@ -83,9 +83,9 @@
       "code": "NU1902",
       "level": "Warning",
       "message": "Pakiet „System.Security.Cryptography.Pkcs” 10.0.0 ma znane umiarkowana luki w zabezpieczeniach o ważności, https://github.com/advisories/GHSA-2fmv-rv2c-59x7",
-      "projectPath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "projectPath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "warningLevel": 1,
-      "filePath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "filePath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "libraryId": "System.Security.Cryptography.Pkcs",
       "targetGraphs": [
         "net10.0"
@@ -95,9 +95,9 @@
       "code": "NU1903",
       "level": "Warning",
       "message": "Pakiet „System.Security.Cryptography.Pkcs” 10.0.0 ma znane wysoka luki w zabezpieczeniach o ważności, https://github.com/advisories/GHSA-846f-f764-76mx",
-      "projectPath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "projectPath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "warningLevel": 1,
-      "filePath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+      "filePath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
       "libraryId": "System.Security.Cryptography.Pkcs",
       "targetGraphs": [
         "net10.0"

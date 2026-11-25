@@ -61,13 +61,10 @@ namespace TransportApi.Controllers
             return CreatedAtAction(nameof(GetPayment), new { id = payment.Id }, payment);
         }
 
-        // POST: api/Payment/pay/{rentalId}/{userId}
-        // Płatność jest pobierana automatycznie w RentalController.EndRental.
-        // Ten endpoint zostaje dla zgodności: użytkownik jest brany z tokenu JWT (userId z URL jest ignorowany),
-        // wypożyczenie musi należeć do użytkownika i być zakończone, a ponowna płatność za to samo wypożyczenie jest blokowana.
-        [HttpPost("pay/{rentalId}/{userId?}")]
+
+        [HttpPost("pay/{rentalId}")]
         [Authorize]
-        public async Task<IActionResult> Pay(int rentalId, int? userId)
+        public async Task<IActionResult> Pay(int rentalId)
         {
             var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (!int.TryParse(userIdClaim, out int authenticatedUserId))
@@ -88,7 +85,7 @@ namespace TransportApi.Controllers
                 return StatusCode(500, new { message = "Internal server error during payment." });
             }
         }
-
+        
         private IActionResult ToActionResult(RentalPaymentResult result)
         {
             if (result.AlreadyPaid)
@@ -104,10 +101,14 @@ namespace TransportApi.Controllers
             return Ok(new { message = result.Message, finalAmount = result.Amount, paymentId = result.PaymentId });
         }
 
-        [HttpPost("OutstandingBalance/{userId}")]
+        // POST: api/Payment/OutstandingBalance — spłata zadłużenia zalogowanego użytkownika (id z tokenu JWT).
+        [HttpPost("OutstandingBalance")]
         [Authorize]
-        public async Task<IActionResult> PayOutstandingBalance(int userId)
+        public async Task<IActionResult> PayOutstandingBalance()
         {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out int userId))
+                return Unauthorized(new { message = "Invalid user identity." });
+
             using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {

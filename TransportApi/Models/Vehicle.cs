@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace TransportApi.Models;
 
@@ -32,6 +33,14 @@ public partial class Vehicle
     public int VehicleStatusId { get; set; }
 
     public bool In_Zone { get; set; }
+
+    // Skrót SHA-256 klucza urządzenia (sam klucz nie jest przechowywany). Nie jest wysyłany w odpowiedziach API.
+    [JsonIgnore]
+    public string? DeviceKeyHash { get; set; }
+
+    // Wersja klucza urządzenia; każde wygenerowanie nowego klucza zwiększa ją o 1 i unieważnia poprzedni klucz.
+    [JsonIgnore]
+    public int KeyVersion { get; set; }
 
     public virtual Rental? Rental { get; set; }
 

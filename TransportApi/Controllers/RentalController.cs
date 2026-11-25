@@ -176,7 +176,6 @@ namespace TransportApi.Controllers
                 return NotFound(new { message = "Rental not found." });
             }
 
-            // Zakończyć wypożyczenie może wyłącznie jego właściciel
             if (rental.UserId != currentUserIdFromToken)
             {
                 return Forbid();
@@ -222,8 +221,6 @@ namespace TransportApi.Controllers
             int distanceStart = rental.DistanceStart; 
             int distanceEnd = distanceStart + distanceMeters;
 
-            // Atomowe „zajęcie” zakończenia: przy dwóch równoczesnych żądaniach tylko jedno ustawi EndTime,
-            // więc wypożyczenie nie zostanie rozliczone dwa razy.
             var endTime = DateTime.UtcNow;
             var claimed = await _context.Rentals
                 .Where(r => r.Id == rental.Id && r.EndTime == null)
@@ -324,8 +321,6 @@ namespace TransportApi.Controllers
 
             await _context.SaveChangesAsync();
 
-            // Płatność pobierana na serwerze PO zakończeniu jazdy (znane EndTime i Distance).
-            // Jeśli płatność się nie uda, wypożyczenie i tak jest zakończone, a kwota trafia do zadłużenia.
             RentalPaymentResult? paymentResult = null;
             try
             {
@@ -379,12 +374,14 @@ namespace TransportApi.Controllers
             return int.TryParse(claim, out int id) ? id : null;
         }
 
- // GET: api/Rental/History/{userId}
-[HttpGet("History/{userId}")]
+ // GET: api/Rental/History — historia zalogowanego użytkownika (id z tokenu JWT).
+[HttpGet("History")]
 [Authorize]
-
-public async Task<IActionResult> GetRentalHistory(int userId)
+public async Task<IActionResult> GetRentalHistory()
 {
+    var userId = GetUserIdFromToken();
+    if (userId == null) return Unauthorized(new { message = "Invalid user identity." });
+
     var rentals = await _context.Rentals
         .Where(r => r.UserId == userId)
         .OrderByDescending(r => r.StartTime)

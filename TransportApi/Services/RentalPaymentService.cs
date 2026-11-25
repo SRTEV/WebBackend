@@ -297,9 +297,7 @@ namespace TransportApi.Services
             }
         }
 
-        // Zwraca metodę płatności użytkownika zapisaną jako token Stripe (pm_... + cus_...).
-        // Jeśli użytkownik jej nie ma, zwraca (null, null).
-        // Testowa karta Stripe jest używana WYŁĄCZNIE w wydzielonym scenariuszu testowym (StripeTestScenario).
+     
         public (string? PaymentMethodId, string? CustomerId) ResolvePaymentMethod(User user)
         {
             var card = user.Card;

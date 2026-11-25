@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj": {}
+    "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj": {}
   },
   "projects": {
-    "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj": {
+    "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+        "projectUniqueName": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
         "projectName": "TransportApi",
-        "projectPath": "D:\\gowno\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
+        "projectPath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\TransportApi.csproj",
         "packagesPath": "C:\\Users\\vozdi\\.nuget\\packages\\",
-        "outputPath": "D:\\gowno\\back\\WebBackend\\TransportApi\\obj\\",
+        "outputPath": "D:\\gowno\\DIPLOMKA!!!!\\back\\WebBackend\\TransportApi\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\vozdi\\AppData\\Roaming\\NuGet\\NuGet.Config"

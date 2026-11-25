@@ -275,11 +275,10 @@ namespace TransportApi.Controllers
             }
         }
 
-        // GET: api/card/user-card — karta zalogowanego użytkownika.
-        // Użytkownik jest brany z tokenu JWT; userId w adresie (dla zgodności ze starą wersją aplikacji) jest ignorowany.
-        [HttpGet("user-card/{userId?}")]
+        // GET: api/card/user-card — karta zalogowanego użytkownika (id z tokenu JWT).
+        [HttpGet("user-card")]
         [Authorize]
-        public async Task<ActionResult<CardResponseDto>> GetUserCard(int? userId)
+        public async Task<ActionResult<CardResponseDto>> GetUserCard()
         {
             var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!int.TryParse(userIdClaim, out int currentUserId)) return Unauthorized();

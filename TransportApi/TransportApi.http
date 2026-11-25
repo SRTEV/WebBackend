@@ -1,6 +1,7 @@
-@TransportApi_HostAddress = http://localhost:5194
-
-GET {{TransportApi_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###
+$h = "http://localhost:5194/api"
+# 1. ID моноколеса з QR 220
+$id = (Invoke-RestMethod "$h/Vehicle" | Where-Object { $_.qrCode -eq "220" }).id
+# 2. логін адміна
+$t = (Invoke-RestMethod "$h/User/login" -Method Post -ContentType "application/json" -Body (@{ email = "admin@admin.com"; password = "adminadmin" } | ConvertTo-Json)).token
+# 3. новий ключ
+Invoke-RestMethod "$h/Vehicle/device-key/$id" -Method Post -Headers @{ Authorization = "Bearer $t" }

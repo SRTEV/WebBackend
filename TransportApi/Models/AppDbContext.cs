@@ -472,6 +472,10 @@ public partial class AppDbContext : DbContext
                 .HasColumnName("Scan_time");
             entity.Property(e => e.VehicleStatusId).HasColumnName("Vehicle_StatusID");
             entity.Property(e => e.VehicleTypeId).HasColumnName("Vehicle_TypeID");
+            entity.Property(e => e.DeviceKeyHash)
+                .HasMaxLength(64)
+                .HasColumnName("Device_key_hash");
+            entity.Property(e => e.KeyVersion).HasColumnName("Key_version");
             
 
             entity.HasOne(d => d.VehicleStatus).WithMany(p => p.Vehicles)

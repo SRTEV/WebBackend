@@ -90,10 +90,9 @@ namespace TransportApi.Controllers
             return Ok(new { message = "User deleted successfully" });
         }
 
-        // POST: api/User/App/Delete/5
-        [HttpPost("App/Delete/{id}")]
+        [HttpPost("App/Delete")]
         [Authorize]
-        public async Task<IActionResult> DeleteUser(int id, [FromBody] DeleteUserRequest request)
+        public async Task<IActionResult> DeleteUser([FromBody] DeleteUserRequest request)
         {
 
             if (request == null || string.IsNullOrWhiteSpace(request.Password))
@@ -108,13 +107,7 @@ namespace TransportApi.Controllers
                 return Unauthorized(new { message = "Invalid user identity" });
             }
 
-            if (authenticatedUserId != id)
-            {
-                return Forbid();
-            }
-
-
-            var user = await _context.Users.FindAsync(id);
+            var user = await _context.Users.FindAsync(authenticatedUserId);
 
             if (user == null || user.Deleted == true)
             {
@@ -356,8 +349,6 @@ namespace TransportApi.Controllers
             {
                 return StatusCode(500, new { message = "JWT Secret Key is not configured on the server." });
             }
-
-            // Podpisany token z terminem ważności 15 minut; zapisany w Reset_link, żeby można go było użyć tylko raz
             user.ResetLink = resetToken;
 
             try
@@ -399,10 +390,14 @@ namespace TransportApi.Controllers
             return await UpdatePasswordAsync(user, request.NewPassword);
         }
 
-        [HttpPost("ChangeAccountInfo/{id}")]
+        // POST: api/User/ChangeAccountInfo — zmiana danych zalogowanego użytkownika (id z tokenu JWT).
+        [HttpPost("ChangeAccountInfo")]
         [Authorize]
-        public async Task<IActionResult> ChangeAccountInfo(int id, [FromBody] ChangeAccountInfoRequest request)
+        public async Task<IActionResult> ChangeAccountInfo([FromBody] ChangeAccountInfoRequest request)
         {
+            if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int id))
+                return Unauthorized(new { message = "Invalid user identity" });
+
             var user = await _context.Users.FindAsync(id);
             if (user == null)
             {
@@ -418,10 +413,14 @@ namespace TransportApi.Controllers
             return Ok(new { message = "Account information updated successfully" });
         }
 
-        [HttpPost("ChangeLoggedPassword/{id}")]
+        // POST: api/User/ChangeLoggedPassword — zmiana hasła zalogowanego użytkownika (id z tokenu JWT).
+        [HttpPost("ChangeLoggedPassword")]
         [Authorize]
-        public async Task<IActionResult> ChangeLoggedPassword(int id, [FromBody] ChangePasswordRequest request)
+        public async Task<IActionResult> ChangeLoggedPassword([FromBody] ChangePasswordRequest request)
         {
+            if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int id))
+                return Unauthorized(new { message = "Invalid user identity" });
+
             var user = await _context.Users.FindAsync(id);
 
             if (user == null)

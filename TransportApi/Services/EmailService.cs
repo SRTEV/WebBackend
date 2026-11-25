@@ -19,9 +19,8 @@ namespace TransportApi.Services
             var userName = _config["EMAIL_USERNAME"] ?? throw new InvalidOperationException("Missing EMAIL_USERNAME configuration.");
             var password = _config["EMAIL_PASSWORD"] ?? throw new InvalidOperationException("Missing EMAIL_PASSWORD configuration.");
 
-            // Adres serwera z konfiguracji (.env: APP_BASE_URL), zamiast adresu emulatora na sztywno.
-            // 10.0.2.2 zostaje tylko jako wartość domyślna dla emulatora Androida.
-            var baseUrl = (_config["APP_BASE_URL"] ?? "http://10.0.2.2:5194").TrimEnd('/');
+
+            var baseUrl = (_config["APP_BASE_URL"] ?? throw new InvalidOperationException("Missing APP_BASE_URL configuration.")).TrimEnd('/');
             var resetUrl = $"{baseUrl}/GoToApp.html?token={Uri.EscapeDataString(resetLink)}";
 
             var message = new MimeMessage();

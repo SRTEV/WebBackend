@@ -60,10 +60,14 @@ builder.Services.AddCors(options =>
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<RentalPaymentService>();
+builder.Services.AddSingleton<DeviceKeyService>();
 builder.Services.AddHostedService<UserCleanupService>();
 builder.Services.AddHostedService<CompetitionFinalizerBackgroundService>();
 builder.Services.AddHostedService<VehicleStatusMonitorService>();
 var app = builder.Build();
+
+// Brak seeda kluczy urządzeń ma zatrzymać start aplikacji, a nie dopiero pierwsze żądanie telemetrii
+_ = app.Services.GetRequiredService<DeviceKeyService>();
 
 app.UseStaticFiles();
 app.UseCors("AllowReactApp");

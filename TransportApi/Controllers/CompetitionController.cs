@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
 using Microsoft.AspNetCore.Authorization;   
+using System.Security.Claims;
 namespace TransportApi.Controllers
 {
     [Route("api/[controller]")]
@@ -219,10 +220,14 @@ public async Task<IActionResult> PostCompetition([FromBody] Competition competit
             return NoContent();
         }
 
-    [HttpGet("UserResults/{userId}")]
+    // GET: api/Competition/UserResults — wyniki zalogowanego użytkownika (id z tokenu JWT).
+    [HttpGet("UserResults")]
     [Authorize]
-    public async Task<IActionResult> GetAllUserResults(int userId)
+    public async Task<IActionResult> GetAllUserResults()
     {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int userId))
+            return Unauthorized(new { message = "Invalid user identity." });
+
         var userResults = await _context.UsersResults
             .Where(ur => ur.UserId == userId)
             .Include(ur => ur.Competition)
