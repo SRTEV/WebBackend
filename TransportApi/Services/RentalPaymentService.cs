@@ -82,7 +82,14 @@ namespace TransportApi.Services
             bool missingPaymentMethod = false;
 
             // Kwota liczona za faktyczny czas wypożyczenia (StartTime -> EndTime)
-            decimal totalMinutes = (decimal)(rental.EndTime.Value - rental.StartTime).TotalMinutes;
+            // pomniejszony o przerwy w łączności z pojazdem (RideConnection.OfflineTimeout).
+            var pointTimes = await _context.RouteHistories
+                .AsNoTracking()
+                .Where(rh => rh.RentalId == rental.Id && rh.RecordedAt != null)
+                .Select(rh => rh.RecordedAt!.Value)
+                .ToListAsync();
+            var pausedTime = RideConnection.GetPausedTime(rental.StartTime, rental.EndTime.Value, pointTimes);
+            decimal totalMinutes = (decimal)(rental.EndTime.Value - rental.StartTime - pausedTime).TotalMinutes;
             if (totalMinutes < 1) totalMinutes = 1;
 
             decimal planPrice = rental.RentalPlan?.Price ?? 10.0m;

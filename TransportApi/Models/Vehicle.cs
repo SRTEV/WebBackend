@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
+using TransportApi.Services;
 
 namespace TransportApi.Models;
 
@@ -41,6 +43,11 @@ public partial class Vehicle
     // Wersja klucza urządzenia; każde wygenerowanie nowego klucza zwiększa ją o 1 i unieważnia poprzedni klucz.
     [JsonIgnore]
     public int KeyVersion { get; set; }
+
+    // Pole wyliczane (nie istnieje w bazie): pojazd jest wypożyczony, ale od ponad
+    // RideConnection.OfflineTimeout (1 min) nie przesłał telemetrii. Zwracane w GET /api/Vehicle.
+    [NotMapped]
+    public bool ConnectionLost => VehicleStatusId == 2 && RideConnection.IsSilent(LastActivity, DateTime.UtcNow);
 
     public virtual Rental? Rental { get; set; }
 

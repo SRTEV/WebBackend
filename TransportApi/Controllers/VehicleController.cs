@@ -12,14 +12,16 @@ namespace TransportApi.Controllers
     {
         private readonly AppDbContext _context;
         private readonly DeviceKeyService _deviceKeys;
+        private readonly LockConfirmationService _lockConfirmations;
         private readonly ILogger<VehicleController> _logger;
 
         private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
-        public VehicleController(AppDbContext context, DeviceKeyService deviceKeys, ILogger<VehicleController> logger)
+        public VehicleController(AppDbContext context, DeviceKeyService deviceKeys, LockConfirmationService lockConfirmations, ILogger<VehicleController> logger)
         {
             _context = context;
             _deviceKeys = deviceKeys;
+            _lockConfirmations = lockConfirmations;
             _logger = logger;
         }
 
@@ -299,10 +301,19 @@ public async Task<ActionResult<Vehicle>> EndRemont(int vehicleId)
                 return Unauthorized(new { message = "Invalid device signature." });
             }
 
+            _lockConfirmations.ReportState(vehicle.Id, dto.Locked);
+
             vehicle.BatteryLevel = (sbyte)dto.Battery;
             vehicle.PositionX = (decimal)dto.X;
             vehicle.PositionY = (decimal)dto.Y;
             vehicle.LastActivity = DateTime.UtcNow;
+
+            // Potwierdzenie blokady: aktualizacja stanu pojazdu bez punktu trasy (pojazd nie jedzie)
+            if (dto.Locked)
+            {
+                await _context.SaveChangesAsync();
+                return SignedJson(key, new { message = "Lock state received" });
+            }
 
             var activeRental = await _context.Rentals
                 .Where(r => r.VehicleId == vehicle.Id && r.EndTime == null)

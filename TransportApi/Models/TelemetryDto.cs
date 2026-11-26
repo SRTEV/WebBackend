@@ -7,5 +7,7 @@ namespace TransportApi.Models
         public double X { get; set; }
         public double Y { get; set; }
         public double Speed { get; set; }
+        // Stan blokady zgłaszany przez pojazd (potwierdzenie polecenia blokady)
+        public bool Locked { get; set; }
     }
 }

@@ -61,6 +61,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<RentalPaymentService>();
 builder.Services.AddSingleton<DeviceKeyService>();
+builder.Services.AddSingleton<LockConfirmationService>();
 builder.Services.AddHostedService<UserCleanupService>();
 builder.Services.AddHostedService<CompetitionFinalizerBackgroundService>();
 builder.Services.AddHostedService<VehicleStatusMonitorService>();
