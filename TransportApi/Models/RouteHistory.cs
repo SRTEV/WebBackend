@@ -9,7 +9,7 @@ public partial class RouteHistory
 
     public int VehicleId { get; set; }
 
-    public int? RentalId { get; set; }
+    public int RentalId { get; set; }
 
     public decimal PositionX { get; set; }
 
@@ -19,9 +19,9 @@ public partial class RouteHistory
 
     public decimal? Speed { get; set; }
 
-    public DateTime? RecordedAt { get; set; }
+    public DateTime RecordedAt { get; set; }
 
-    public virtual Rental? Rental { get; set; }
+    public virtual Rental Rental { get; set; } = null!;
 
     public virtual Vehicle Vehicle { get; set; } = null!;
 }

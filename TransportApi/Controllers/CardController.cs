@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
+using TransportApi.Dto;
 using Microsoft.AspNetCore.Authorization;
 using System.Security.Claims;
 using Stripe;

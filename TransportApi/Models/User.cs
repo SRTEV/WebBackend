@@ -25,11 +25,10 @@ public partial class User
     public int? CardId { get; set; }
     public virtual Card? Card { get; set; }
 
-    public virtual ICollection<Notification> Notifications { get; set; } = new List<Notification>();
     public virtual ICollection<Rental> Rentals { get; set; } = new List<Rental>();
     public virtual ICollection<Report> Reports { get; set; } = new List<Report>();
     public virtual Role Role { get; set; } = null!;
-    public virtual UsersResult? UsersResult { get; set; }
+    public virtual ICollection<UsersResult> UsersResults { get; set; } = new List<UsersResult>();
 }
 
 

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
+using Microsoft.AspNetCore.Authorization;
 
 namespace TransportApi.Controllers
 {
@@ -33,7 +34,7 @@ namespace TransportApi.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, ex.Message);
+                return StatusCode(500, new { message = "Internal server error." });
             }
         }
 
@@ -52,6 +53,7 @@ namespace TransportApi.Controllers
 
         // POST: api/GoalType
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<GoalType>> PostGoalType(GoalType goalType)
         {
             _context.GoalTypes.Add(goalType);

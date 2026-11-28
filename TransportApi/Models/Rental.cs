@@ -11,7 +11,7 @@ public partial class Rental
 
     public DateTime? EndTime { get; set; }
 
-    public decimal? Distance { get; set; }
+    public decimal Distance { get; set; }
 
     public int DistanceStart { get; set; }
 

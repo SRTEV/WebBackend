@@ -34,7 +34,7 @@ public partial class Vehicle
 
     public int VehicleStatusId { get; set; }
 
-    public bool In_Zone { get; set; }
+    public bool? In_Zone { get; set; }
 
     // Skrót SHA-256 klucza urządzenia (sam klucz nie jest przechowywany). Nie jest wysyłany w odpowiedziach API.
     [JsonIgnore]
@@ -49,7 +49,7 @@ public partial class Vehicle
     [NotMapped]
     public bool ConnectionLost => VehicleStatusId == 2 && RideConnection.IsSilent(LastActivity, DateTime.UtcNow);
 
-    public virtual Rental? Rental { get; set; }
+    public virtual ICollection<Rental> Rentals { get; set; } = new List<Rental>();
 
     public virtual ICollection<Report> Reports { get; set; } = new List<Report>();
 

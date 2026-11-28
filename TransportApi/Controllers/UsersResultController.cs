@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
+using TransportApi.Services;
 using Microsoft.AspNetCore.Authorization;
 namespace TransportApi.Controllers
 {
@@ -17,6 +18,7 @@ namespace TransportApi.Controllers
 
         // GET: api/UsersResult
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<UsersResult>>> GetUsersResults()
         {
             return await _context.UsersResults.ToListAsync();
@@ -24,6 +26,7 @@ namespace TransportApi.Controllers
 
         // GET: api/UsersResult/5
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<UsersResult>> GetUsersResult(int id)
         {
             var usersResult = await _context.UsersResults.FindAsync(id);
@@ -42,24 +45,24 @@ namespace TransportApi.Controllers
         public async Task<IActionResult> GetLeaderboard(int competitionId)
         {
             var results = await _context.UsersResults
+                .AsNoTracking()
                 .Where(ur => ur.CompetitionId == competitionId)
                 .Include(ur => ur.User)
-                .OrderByDescending(ur => ur.Score) 
                 .ToListAsync();
 
-            if (results == null || !results.Any())
-            {
-                return NotFound(new { message = "No participants yet" });
-            }
+            // Równy wynik = to samo miejsce (te same zasady co w CompetitionFinalizerBackgroundService)
+            var ranks = CompetitionRewards.ComputeRanks(results.Select(ur => (ur.Id, ur.Score ?? 0)));
 
-            int rank = 1;
-            var leaderboard = results.Select(ur => new
-            {
-                Rank = rank++,
-                UserId = ur.UserId,
-                Name = ur.User?.Name ?? "Unknown",
-                Score = ur.Score
-            });
+            var leaderboard = results
+                .OrderBy(ur => ranks[ur.Id]).ThenBy(ur => ur.Id)
+                .Select(ur => new
+                {
+                    Rank = ranks[ur.Id],
+                    UserId = ur.UserId,
+                    Name = ur.User?.Name ?? "Unknown",
+                    Score = ur.Score ?? 0
+                })
+                .ToList();
 
             return Ok(leaderboard);
         }
@@ -67,7 +70,10 @@ namespace TransportApi.Controllers
 
 
         // POST: api/UsersResult
+        // Wyniki liczy serwer (RentalController.EndRental, CompetitionFinalizerBackgroundService).
+        // Ręczne dodanie wyniku tylko dla administratora.
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<UsersResult>> PostUsersResult(UsersResult usersResult)
         {
             _context.UsersResults.Add(usersResult);

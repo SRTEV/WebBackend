@@ -5,6 +5,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using TransportApi.Models;
+using TransportApi.Dto;
 using TransportApi.Services;
 using Microsoft.AspNetCore.Authorization;
 
@@ -90,6 +91,7 @@ namespace TransportApi.Controllers
             return Ok(new { message = "User deleted successfully" });
         }
 
+        // POST: api/User/App/Delete — usunięcie własnego konta (id z tokenu JWT).
         [HttpPost("App/Delete")]
         [Authorize]
         public async Task<IActionResult> DeleteUser([FromBody] DeleteUserRequest request)
@@ -349,6 +351,8 @@ namespace TransportApi.Controllers
             {
                 return StatusCode(500, new { message = "JWT Secret Key is not configured on the server." });
             }
+
+            // Podpisany token z terminem ważności 15 minut; zapisany w Reset_link, żeby można go było użyć tylko raz
             user.ResetLink = resetToken;
 
             try
@@ -402,6 +406,13 @@ namespace TransportApi.Controllers
             if (user == null)
             {
                 return NotFound(new { message = "User not found" });
+            }
+
+            // Email jest unikalny w tabeli User – zamiast błędu 500 z bazy zwracamy czytelny komunikat
+            if (!string.Equals(user.Email, request.Email, StringComparison.OrdinalIgnoreCase)
+                && await _context.Users.AnyAsync(u => u.Id != id && u.Email == request.Email))
+            {
+                return Conflict(new { message = "This email is already used by another account" });
             }
 
             user.Name = request.Name;
@@ -504,82 +515,6 @@ namespace TransportApi.Controllers
             await _context.SaveChangesAsync();
 
             return Ok(new { message = "Password changed successfully" });
-        }
-        // Dane użytkownika zwracane przez API (bez PasswordHash i ResetLink)
-        public class UserDto
-        {
-            public int Id { get; set; }
-            public string Name { get; set; } = null!;
-            public string Email { get; set; } = null!;
-            public DateTime CreatedAt { get; set; }
-            public DateTime? UpdatedAt { get; set; }
-            public bool? Deleted { get; set; }
-            public decimal OustandingBalances { get; set; }
-            public bool? IsBlocked { get; set; }
-            public string? BlockedReason { get; set; }
-            public int RoleId { get; set; }
-            public int? CardId { get; set; }
-
-            public static UserDto FromUser(User user) => new UserDto
-            {
-                Id = user.Id,
-                Name = user.Name,
-                Email = user.Email,
-                CreatedAt = user.CreatedAt,
-                UpdatedAt = user.UpdatedAt,
-                Deleted = user.Deleted,
-                OustandingBalances = user.OustandingBalances,
-                IsBlocked = user.IsBlocked,
-                BlockedReason = user.BlockedReason,
-                RoleId = user.RoleId,
-                CardId = user.CardId
-            };
-        }
-
-        public class DeleteUserRequest
-        {
-            public string Password { get; set; }
-        }
-
-        public class LoginRequest
-        {
-            public string Email { get; set; } = null!;
-            public string Password { get; set; } = null!;
-        }
-
-        public class RegisterRequest
-        {
-            public string Email { get; set; } = null!;
-            public string Password { get; set; } = null!;
-            public string Name { get; set; } = null!;
-        }
-
-        public class ChangePasswordRequest
-        {
-            public string NewPassword { get; set; } = null!;
-            public string Token { get; set; } = null!;
-        }
-
-        public class ResetPasswordRequest
-        {
-            public string Email { get; set; } = null!;
-        }
-
-        public class ChangeRoleRequest
-        {
-            public string RoleName { get; set; } = null!;
-        }
-
-        public class BlockRequest
-        {
-            public string Reason { get; set; } = null!;
-        }
-
-
-        public class ChangeAccountInfoRequest
-        {
-            public string Name { get; set; } = null!;
-            public string Email { get; set; } = null!;
         }
     }
 }

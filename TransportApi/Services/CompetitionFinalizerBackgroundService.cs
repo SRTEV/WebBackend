@@ -39,6 +39,9 @@ namespace TransportApi.Services
             }
         }
 
+        
+        private static readonly int FinalizeWindowDays = 30;
+
         private async Task ProcessCompetitionsAsync()
         {
             using var scope = _serviceProvider.CreateScope();
@@ -53,98 +56,67 @@ namespace TransportApi.Services
 
             foreach (var competitionId in activeCompetitions)
             {
-                await UpdateCompetitionRanksAsync(context, competitionId);
+                await UpdateRanksAndRewardsAsync(context, competitionId, finalize: false);
             }
 
+          
+            var oldestToFinalize = currentDate.AddDays(-FinalizeWindowDays);
             var endedCompetitions = await context.Competitions
-                .Where(c => c.EndDate < currentDate)
+                .Where(c => c.EndDate < currentDate && c.EndDate >= oldestToFinalize)
                 .Select(c => c.Id)
                 .ToListAsync();
 
             foreach (var competitionId in endedCompetitions)
             {
-                await FinalizeEndedCompetitionAsync(context, competitionId);
+                await UpdateRanksAndRewardsAsync(context, competitionId, finalize: true);
             }
         }
 
-        private async Task UpdateCompetitionRanksAsync(AppDbContext context, int competitionId)
+
+        private async Task UpdateRanksAndRewardsAsync(AppDbContext context, int competitionId, bool finalize)
         {
             var results = await context.UsersResults
+                .AsNoTracking()
                 .Where(ur => ur.CompetitionId == competitionId)
-                .OrderByDescending(ur => ur.Score)
+                .Select(ur => new { ur.Id, ur.Score, ur.Rank, ur.RewardAmount, ur.PaymentId })
                 .ToListAsync();
 
-            int rank = 1;
+            if (results.Count == 0) return;
+
+            var ranks = CompetitionRewards.ComputeRanks(results.Select(r => (r.Id, r.Score ?? 0)));
+
+            var rewards = finalize
+                ? await context.RewardTypes.AsNoTracking().Where(rt => rt.CompetitionId == competitionId).ToListAsync()
+                : new List<RewardType>();
+
+            int rewarded = 0;
+
             foreach (var result in results)
             {
+                int rank = ranks[result.Id];
+
                 if (result.Rank != rank)
                 {
-                    result.Rank = rank;
-                    context.UsersResults.Update(result);
+                    await context.UsersResults
+                        .Where(ur => ur.Id == result.Id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(ur => ur.Rank, (int?)rank));
                 }
-                rank++;
-            }
 
-            if (results.Any())
-            {
-                await context.SaveChangesAsync();
-            }
-        }
-
-        private async Task FinalizeEndedCompetitionAsync(AppDbContext context, int competitionId)
-        {
-            context.ChangeTracker.Clear();
-
-            var results = await context.UsersResults
-                .Where(ur => ur.CompetitionId == competitionId)
-                .OrderByDescending(ur => ur.Score)
-                .ToListAsync();
-
-            var rewards = await context.RewardTypes
-                .Where(rt => rt.CompetitionId == competitionId)
-                .OrderBy(rt => rt.Id)
-                .ToListAsync();
-
-            bool changesMade = false;
-            int rank = 1;
-
-            foreach (var result in results)
-            {
-                result.Rank = rank;
-                bool isAlreadyProcessed = result.PaymentId != null || result.RewardAmount > 0;
-
-                if (!isAlreadyProcessed && rewards.Count > 0)
+                if (finalize && result.PaymentId == null && result.RewardAmount == 0)
                 {
-                    RewardType? matchedReward = null;
-
-                    if (rank == 1)
+                    int amount = CompetitionRewards.InitialAmount(CompetitionRewards.RewardForRank(rewards, rank));
+                    if (amount > 0)
                     {
-                        matchedReward = rewards.ElementAtOrDefault(0);
-                    }
-                    else if (rank >= 2 && rank <= 4)
-                    {
-                        matchedReward = rewards.ElementAtOrDefault(1);
-                    }
-                    else if (rank == 5)
-                    {
-                        matchedReward = rewards.ElementAtOrDefault(2);
-                    }
-
-                    if (matchedReward != null && int.TryParse(matchedReward.Unit, out int rewardValue))
-                    {
-                        result.RewardAmount = rewardValue;
-                        changesMade = true;
+                        rewarded += await context.UsersResults
+                            .Where(ur => ur.Id == result.Id && ur.PaymentId == null && ur.RewardAmount == 0)
+                            .ExecuteUpdateAsync(s => s.SetProperty(ur => ur.RewardAmount, amount));
                     }
                 }
-
-                context.UsersResults.Update(result);
-                rank++;
             }
 
-            if (changesMade && results.Any())
+            if (rewarded > 0)
             {
-                await context.SaveChangesAsync();
-                _logger.LogInformation($"Competition ID {competitionId} has been successfully finalized.");
+                _logger.LogInformation("Competition ID {CompetitionId} finalized: {Count} reward(s) granted.", competitionId, rewarded);
             }
         }
     }

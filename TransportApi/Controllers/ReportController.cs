@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
+using TransportApi.Dto;
 using TransportApi.Services;
 using Microsoft.AspNetCore.Authorization;
 
@@ -19,11 +20,6 @@ namespace TransportApi.Controllers
             _context = context;
             _emailService = emailService;
             _logger = logger;
-        }
-        public class ReplyRequest
-        {
-            public string Email { get; set; } = string.Empty;
-            public string Message { get; set; } = string.Empty;
         }
 
         // POST: api/Report/{id}/reply
@@ -66,7 +62,13 @@ namespace TransportApi.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult<IEnumerable<Report>>> GetReports()
         {
-            var reports = await _context.Reports.ToListAsync();
+            // Panel administratora: od najnowszych do najstarszych, bez zgłoszeń, na które admin już odpowiedział
+            // (Status = "Answered" ustawiany w ReplyToReport albo istniejący wpis w Report_response).
+            var reports = await _context.Reports
+                .Where(r => (r.Status == null || r.Status != "Answered") && !r.ReportResponses.Any())
+                .OrderByDescending(r => r.CreatedAt)
+                .ThenByDescending(r => r.Id)
+                .ToListAsync();
             return Ok(reports);
         }
 
@@ -119,10 +121,14 @@ namespace TransportApi.Controllers
             if (userIdClaim == null) return Unauthorized();
 
             int userId = int.Parse(userIdClaim);
+            var email = User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
 
-           
+            // Wszystkie raporty wysłane przez tego serwisanta (aplikacja wysyła typ "Repairman",
+            // starsza wersja – "Repairman problem"). Pomijamy "Admin Calls" (zlecenia od administratora).
+            // Stare wiersze bez UserID dopasowujemy po emailu.
             int count = await _context.Reports
-                .Where(r => r.UserId == userId && r.Type == "Repairman")
+                .Where(r => r.Type != "Admin Calls"
+                         && (r.UserId == userId || (r.UserId == null && email != null && r.Email == email)))
                 .CountAsync();
 
             return Ok(count);

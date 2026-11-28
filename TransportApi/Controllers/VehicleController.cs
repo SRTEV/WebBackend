@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
+using TransportApi.Dto;
 using Microsoft.AspNetCore.Authorization;
 using System.Text.Json;
 using TransportApi.Services;
@@ -70,7 +71,6 @@ namespace TransportApi.Controllers
             _context.Vehicles.Add(vehicle);
             await _context.SaveChangesAsync();
 
-            // Klucz wyprowadzany jest z ID, więc można go wygenerować dopiero po zapisaniu pojazdu
             var key = _deviceKeys.IssueKey(vehicle);
             await _context.SaveChangesAsync();
 
@@ -320,16 +320,21 @@ public async Task<ActionResult<Vehicle>> EndRemont(int vehicleId)
                 .OrderByDescending(r => r.StartTime)
                 .FirstOrDefaultAsync();
 
-            _context.RouteHistories.Add(new RouteHistory
+            // ERD: Route_History.Rental_ID NOT NULL — punkt trasy zapisujemy tylko w trakcie wypożyczenia.
+            // Bez wypożyczenia aktualizowana jest tylko pozycja i bateria pojazdu (wyżej).
+            if (activeRental != null)
             {
-                VehicleId = vehicle.Id,
-                PositionX = (decimal)dto.X,
-                PositionY = (decimal)dto.Y,
-                BatteryLevel = (sbyte)dto.Battery,
-                Speed = (decimal)dto.Speed,
-                RentalId = activeRental?.Id,
-                RecordedAt = DateTime.UtcNow
-            });
+                _context.RouteHistories.Add(new RouteHistory
+                {
+                    VehicleId = vehicle.Id,
+                    PositionX = (decimal)dto.X,
+                    PositionY = (decimal)dto.Y,
+                    BatteryLevel = (sbyte)dto.Battery,
+                    Speed = (decimal)dto.Speed,
+                    RentalId = activeRental.Id,
+                    RecordedAt = DateTime.UtcNow
+                });
+            }
 
             await _context.SaveChangesAsync();
 

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TransportApi.Models;
+using Microsoft.AspNetCore.Authorization;
 
 namespace TransportApi.Controllers
 {
@@ -37,6 +38,7 @@ namespace TransportApi.Controllers
 
         // POST: api/VehicleType
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<ActionResult<VehicleType>> PostVehicleType(VehicleType vehicleType)
         {
             _context.VehicleTypes.Add(vehicleType);

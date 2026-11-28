@@ -85,8 +85,8 @@ namespace TransportApi.Services
             // pomniejszony o przerwy w łączności z pojazdem (RideConnection.OfflineTimeout).
             var pointTimes = await _context.RouteHistories
                 .AsNoTracking()
-                .Where(rh => rh.RentalId == rental.Id && rh.RecordedAt != null)
-                .Select(rh => rh.RecordedAt!.Value)
+                .Where(rh => rh.RentalId == rental.Id)
+                .Select(rh => rh.RecordedAt)
                 .ToListAsync();
             var pausedTime = RideConnection.GetPausedTime(rental.StartTime, rental.EndTime.Value, pointTimes);
             decimal totalMinutes = (decimal)(rental.EndTime.Value - rental.StartTime - pausedTime).TotalMinutes;
@@ -105,70 +105,76 @@ namespace TransportApi.Services
 
             decimal originalAmount = amount;
 
-            // ===== Nagrody z wyzwań (logika przeniesiona bez zmian z PaymentController.Pay) =====
+            // ===== Nagrody z wyzwań (zasady w CompetitionRewards) =====
+            // Najstarsza niewykorzystana nagroda użytkownika: Reward_amount > 0 i brak PaymentID.
             var userResult = await _context.UsersResults
+                .AsNoTracking()
                 .Where(ur => ur.UserId == user.Id && ur.PaymentId == null && ur.RewardAmount > 0)
+                .OrderBy(ur => ur.Id)
                 .FirstOrDefaultAsync();
 
             bool isCoveredByReward = false;
 
-            if (userResult != null && userResult.Rank.HasValue)
+            if (userResult != null)
             {
                 var rewards = await _context.RewardTypes
+                    .AsNoTracking()
                     .Where(rt => rt.CompetitionId == userResult.CompetitionId)
-                    .OrderBy(rt => rt.Id)
                     .ToListAsync();
 
-                RewardType? matchedReward = null;
-                int rank = userResult.Rank.Value;
+                var matchedReward = CompetitionRewards.RewardForRank(rewards, userResult.Rank);
+                decimal amountWithReward = amount;
+                bool rewardApplies = false;
 
-                if (rank == 1) matchedReward = rewards.ElementAtOrDefault(0);
-                else if (rank >= 2 && rank <= 4) matchedReward = rewards.ElementAtOrDefault(1);
-                else if (rank >= 5) matchedReward = rewards.ElementAtOrDefault(2);
-
-                if (matchedReward != null)
+                switch (CompetitionRewards.KindOf(matchedReward?.Name))
                 {
-                    string rewardName = matchedReward.Name?.ToLower().Trim() ?? string.Empty;
-
-                    if (rewardName.Contains("free km"))
+                    case RewardKind.FreeKm:
                     {
                         decimal freeKmAvailable = userResult.RewardAmount;
                         decimal tripDistanceKm = rental.Distance > 0 ? (decimal)rental.Distance / 1000m : (totalMinutes / 5m);
 
                         if (tripDistanceKm <= freeKmAvailable)
                         {
-                            amount = 0;
+                            amountWithReward = 0;
                         }
                         else
                         {
                             decimal pricePerKm = tripDistanceKm > 0 ? originalAmount / tripDistanceKm : originalAmount;
-                            decimal discountAmount = freeKmAvailable * pricePerKm;
-
-                            amount = originalAmount - discountAmount;
+                            amountWithReward = originalAmount - freeKmAvailable * pricePerKm;
                         }
-
-                        userResult.RewardAmount = 0;
-                        isCoveredByReward = true;
-                        _context.UsersResults.Update(userResult);
+                        rewardApplies = true;
+                        break;
                     }
-                    else if (rewardName.Contains("discount"))
+                    case RewardKind.Discount:
                     {
-                        decimal discountPercent = userResult.RewardAmount;
-                        amount = amount - (amount * discountPercent / 100);
-                        userResult.RewardAmount = 0;
-                        isCoveredByReward = true;
-                        _context.UsersResults.Update(userResult);
+                        decimal discountPercent = Math.Min(userResult.RewardAmount, 100);
+                        amountWithReward = amount - (amount * discountPercent / 100);
+                        rewardApplies = true;
+                        break;
                     }
-                    else if (rewardName.Contains("free ride"))
+                    case RewardKind.FreeRide:
                     {
-                        if (int.TryParse(matchedReward.Unit, out int rewardPlanId) && rental.RentalPlanId == rewardPlanId)
+                        // Unit = ID planu taryfowego: przejazd na tym planie jest w całości darmowy.
+                        if (int.TryParse(matchedReward!.Unit, out int rewardPlanId) && rental.RentalPlanId == rewardPlanId)
                         {
-                            decimal tariffCoveredAmount = userResult.RewardAmount;
-                            amount = amount <= tariffCoveredAmount ? 0 : amount - tariffCoveredAmount;
-                            userResult.RewardAmount = 0;
-                            isCoveredByReward = true;
-                            _context.UsersResults.Update(userResult);
+                            amountWithReward = 0;
+                            rewardApplies = true;
                         }
+                        break;
+                    }
+                }
+
+                if (rewardApplies)
+                {
+                    // Atomowe „zajęcie” nagrody: przy dwóch równoczesnych rozliczeniach wykorzysta ją tylko jedno.
+                    var claimed = await _context.UsersResults
+                        .Where(ur => ur.Id == userResult.Id && ur.PaymentId == null && ur.RewardAmount > 0)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(ur => ur.RewardAmount, 0));
+
+                    if (claimed == 1)
+                    {
+                        amount = amountWithReward;
+                        isCoveredByReward = true;
                     }
                 }
             }
@@ -180,6 +186,11 @@ namespace TransportApi.Services
             else if (amount < 0)
             {
                 amount = 0;
+            }
+            else
+            {
+                // Kwota po nagrodzie: zaokrąglenie do groszy (Stripe pobiera kwotę w groszach).
+                amount = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
             }
 
             string paymentStatus;
@@ -212,7 +223,8 @@ namespace TransportApi.Services
             if (paymentStatus == "Failed")
             {
                 // Wypożyczenie i tak zostaje zakończone — kwota trafia do zadłużenia użytkownika.
-                user.OustandingBalances += originalAmount;
+                // Nagroda (jeśli była) zostaje wykorzystana, więc dług = kwota PO nagrodzie, a nie pełna cena.
+                user.OustandingBalances += amount;
                 _context.Users.Update(user);
             }
 
@@ -220,9 +232,10 @@ namespace TransportApi.Services
 
             if (userResult != null && isCoveredByReward)
             {
-                userResult.PaymentId = payment.Id;
-                _context.UsersResults.Update(userResult);
-                await _context.SaveChangesAsync();
+                // Powiązanie nagrody z płatnością (zmieniamy tylko PaymentID).
+                await _context.UsersResults
+                    .Where(ur => ur.Id == userResult.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(ur => ur.PaymentId, (int?)payment.Id));
             }
 
             if (paymentStatus == "Failed")
@@ -231,7 +244,7 @@ namespace TransportApi.Services
                 {
                     Status = paymentStatus,
                     Amount = amount,
-                    CalculatedAmount = originalAmount,
+                    CalculatedAmount = amount,
                     PaymentId = payment.Id,
                     ErrorCode = missingPaymentMethod ? NoPaymentMethodErrorCode : null,
                     Message = missingPaymentMethod

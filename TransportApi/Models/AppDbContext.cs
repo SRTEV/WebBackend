@@ -21,8 +21,6 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<GoalType> GoalTypes { get; set; }
 
-    public virtual DbSet<Notification> Notifications { get; set; }
-
     public virtual DbSet<Payment> Payments { get; set; }
 
     public virtual DbSet<Rental> Rentals { get; set; }
@@ -110,32 +108,16 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => e.CompetitionId, "CompetitionID");
 
-            entity.HasIndex(e => e.Name, "Name").IsUnique();
+            // Brak UNIQUE na Name: ten sam cel (np. "Marathon") występuje w wielu wyzwaniach (jak w bazie danych).
 
             entity.Property(e => e.Id).HasColumnName("ID");
             entity.Property(e => e.CompetitionId).HasColumnName("CompetitionID");
+            entity.Property(e => e.Name).HasMaxLength(255);
 
             entity.HasOne(d => d.Competition).WithMany(p => p.GoalTypes)
                 .HasForeignKey(d => d.CompetitionId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("Goal_type_ibfk_1");
-        });
-
-        modelBuilder.Entity<Notification>(entity =>
-        {
-            entity.HasKey(e => e.Id).HasName("PRIMARY");
-
-            entity.HasIndex(e => e.UserId, "UserID");
-
-            entity.Property(e => e.Id).HasColumnName("ID");
-            entity.Property(e => e.Status).HasMaxLength(255);
-            entity.Property(e => e.Text).HasMaxLength(500);
-            entity.Property(e => e.UserId).HasColumnName("UserID");
-
-            entity.HasOne(d => d.User).WithMany(p => p.Notifications)
-                .HasForeignKey(d => d.UserId)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("Notifications_ibfk_1");
         });
 
         modelBuilder.Entity<Payment>(entity =>
@@ -170,11 +152,12 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => e.UserId, "UserID");
 
-            entity.HasIndex(e => e.VehicleId, "VehicleID").IsUnique();
+            // ERD: pojazd ma wiele wypożyczeń (indeks zwykły, relacja 1:N)
+            entity.HasIndex(e => e.VehicleId, "Rental_ibfk_2");
 
             entity.Property(e => e.Id).HasColumnName("ID");
             entity.Property(e => e.Distance)
-                .HasPrecision(7, 2)
+                .HasPrecision(18, 2)
                 .HasDefaultValueSql("'0.00'");
             entity.Property(e => e.DistanceEnd).HasColumnName("Distance_end");
             entity.Property(e => e.DistanceStart).HasColumnName("Distance_Start");
@@ -198,8 +181,8 @@ public partial class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("Rental_ibfk_1");
 
-            entity.HasOne(d => d.Vehicle).WithOne(p => p.Rental)
-                .HasForeignKey<Rental>(d => d.VehicleId)
+            entity.HasOne(d => d.Vehicle).WithMany(p => p.Rentals)
+                .HasForeignKey(d => d.VehicleId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("Rental_ibfk_2");
         });
@@ -283,7 +266,7 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => e.CompetitionId, "CompetitionID");
 
-            entity.HasIndex(e => e.Unit, "Unit").IsUnique();
+            // Brak UNIQUE na Unit: wartości nagród powtarzają się między wyzwaniami (jak w bazie danych).
 
             entity.Property(e => e.Id).HasColumnName("ID");
             entity.Property(e => e.CompetitionId).HasColumnName("CompetitionID");
@@ -316,7 +299,7 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("Route_History");
 
-            entity.HasIndex(e => e.RentalId, "RentalID");
+            entity.HasIndex(e => e.RentalId, "fk_Route_History_Rental1_idx");
 
             entity.HasIndex(e => e.VehicleId, "VehicleID");
 
@@ -338,9 +321,11 @@ public partial class AppDbContext : DbContext
                 .HasDefaultValueSql("'0.00'");
             entity.Property(e => e.VehicleId).HasColumnName("VehicleID");
 
+            // ERD: każdy punkt trasy należy do wypożyczenia (Rental_ID NOT NULL)
             entity.HasOne(d => d.Rental).WithMany(p => p.RouteHistories)
                 .HasForeignKey(d => d.RentalId)
-                .HasConstraintName("Route_History_ibfk_2");
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("fk_Route_History_Rental1");
 
             entity.HasOne(d => d.Vehicle).WithMany(p => p.RouteHistories)
                 .HasForeignKey(d => d.VehicleId)
@@ -364,7 +349,7 @@ public partial class AppDbContext : DbContext
 
             entity.Property(e => e.Id).HasColumnName("ID");
             entity.Property(e => e.BlockedReason)
-                .HasColumnType("text")
+                .HasColumnType("mediumtext")
                 .HasColumnName("Blocked_reason");
             entity.Property(e => e.CardId).HasColumnName("CardID");
             entity.Property(e => e.CreatedAt)
@@ -404,9 +389,10 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => e.CompetitionId, "CompetitionID");
 
-            entity.HasIndex(e => e.PaymentId, "PaymentID").IsUnique();
+            entity.HasIndex(e => e.PaymentId, "Users_result_ibfk_2");
 
-            entity.HasIndex(e => e.UserId, "UserID").IsUnique();
+            // Jak w bazie danych: jeden wynik na parę (użytkownik, wyzwanie); użytkownik może mieć wiele wyników.
+            entity.HasIndex(e => new { e.UserId, e.CompetitionId }, "idx_user_competition").IsUnique();
 
             entity.Property(e => e.Id).HasColumnName("ID");
             entity.Property(e => e.CompetitionId).HasColumnName("CompetitionID");
@@ -419,12 +405,12 @@ public partial class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("Users_result_ibfk_3");
 
-            entity.HasOne(d => d.Payment).WithOne(p => p.UsersResult)
-                .HasForeignKey<UsersResult>(d => d.PaymentId)
+            entity.HasOne(d => d.Payment).WithMany(p => p.UsersResults)
+                .HasForeignKey(d => d.PaymentId)
                 .HasConstraintName("Users_result_ibfk_2");
 
-            entity.HasOne(d => d.User).WithOne(p => p.UsersResult)
-                .HasForeignKey<UsersResult>(d => d.UserId)
+            entity.HasOne(d => d.User).WithMany(p => p.UsersResults)
+                .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("Users_result_ibfk_1");
         });
@@ -474,6 +460,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.VehicleTypeId).HasColumnName("Vehicle_TypeID");
             entity.Property(e => e.DeviceKeyHash)
                 .HasMaxLength(64)
+                .IsFixedLength()
                 .HasColumnName("Device_key_hash");
             entity.Property(e => e.KeyVersion).HasColumnName("Key_version");
             

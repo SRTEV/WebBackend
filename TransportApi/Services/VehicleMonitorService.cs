@@ -18,14 +18,10 @@ namespace TransportApi.Services
         private const int StatusRented = 2;
         private const int StatusNeedCheck = 3;
         private const int StatusInService = 4;
-
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<VehicleStatusMonitorService> _logger;
-
         private readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(5);
         private readonly TimeSpan _idleTimeout = TimeSpan.FromDays(3);
-
-        // Pojazdy, dla których utrata łączności została już zalogowana (pamięć procesu, bez zmian w bazie).
         private readonly HashSet<int> _lostDuringRide = new();
 
         private readonly LockConfirmationService _lockConfirmations;
@@ -80,7 +76,6 @@ namespace TransportApi.Services
                 var idleThreshold = now - _idleTimeout;
                 var rideThreshold = now - RideConnection.OfflineTimeout;
 
-                // 1. Pojazdy wolne: niski poziom baterii lub brak aktywności od 3 dni -> NeedCheck
                 var idleVehicles = await dbContext.Vehicles
                     .Where(v => (v.Deleted == null || v.Deleted == false)
                              && v.VehicleStatusId != StatusNeedCheck
@@ -189,18 +184,15 @@ namespace TransportApi.Services
 
                 foreach (var vehicle in vehicles)
                 {
-                    var lastRoutePoint = await dbContext.RouteHistories
-                        .Where(rh => rh.VehicleId == vehicle.Id)
-                        .OrderByDescending(rh => rh.RecordedAt)
-                        .FirstOrDefaultAsync();
-
-                    if (lastRoutePoint == null)
+                    // Aktualna pozycja z ostatniej telemetrii (Vehicle.Position_X/Y). Punkty trasy (Route_History)
+                    // są zapisywane tylko w trakcie wypożyczenia, więc nie nadają się do sprawdzania postoju.
+                    if (vehicle.PositionX == null || vehicle.PositionY == null)
                     {
                         continue;
                     }
 
-                    double latitude = (double)lastRoutePoint.PositionX;
-                    double longitude = (double)lastRoutePoint.PositionY;
+                    double latitude = (double)vehicle.PositionX.Value;
+                    double longitude = (double)vehicle.PositionY.Value;
 
                     bool isInZone = false;
 

@@ -17,5 +17,5 @@ public partial class Payment
 
     public virtual Rental Rental { get; set; } = null!;
 
-    public virtual UsersResult? UsersResult { get; set; }
+    public virtual ICollection<UsersResult> UsersResults { get; set; } = new List<UsersResult>();
 }

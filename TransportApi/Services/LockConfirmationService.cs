@@ -1,3 +1,4 @@
+using TransportApi.Dto;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -55,8 +56,21 @@ namespace TransportApi.Services
         public void CheckPending(IEnumerable<int> notRentedVehicleIds)
         {
             var now = DateTime.UtcNow;
+            var shouldBeLocked = new HashSet<int>(notRentedVehicleIds);
 
-            foreach (var id in notRentedVehicleIds)
+            // Pojazd znów jest w statusie Rented / InService (odblokowany zgodnie z zasadami):
+            // usuwamy stare „oczekiwanie na potwierdzenie”, żeby po kolejnym zwrocie liczyć 30 s od nowa,
+            // a nie od chwili sprzed wypożyczenia (inaczej ostrzeżenie pojawiało się od razu).
+            foreach (var id in _pendingSince.Keys)
+            {
+                if (!shouldBeLocked.Contains(id))
+                {
+                    _pendingSince.TryRemove(id, out _);
+                    _warned.TryRemove(id, out _);
+                }
+            }
+
+            foreach (var id in shouldBeLocked)
             {
                 // Pojazd ostatnio zgłosił "odblokowany", a powinien być zablokowany
                 if (!_reportedLocked.TryGetValue(id, out var locked) || locked)
