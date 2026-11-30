@@ -1,0 +1,35 @@
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: transport
+      MYSQL_USER: transport
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-transportpass}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-rootpass}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build: ./TransportApi
+    restart: unless-stopped
+    env_file:
+      - ./TransportApi/.env
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=db;Port=3306;Database=transport;User=transport;Password=${MYSQL_PASSWORD:-transportpass};"
+    ports:
+      - "5194:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
